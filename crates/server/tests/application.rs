@@ -11,19 +11,16 @@ impl Clock for FixedClock {
     }
 }
 
-struct SequentialIds;
+struct FixedId;
 
-impl IdGen for SequentialIds {
+impl IdGen for FixedId {
     fn new_id(&self) -> String {
         "id-1".to_owned()
     }
 }
 
-fn app_at(millis: i64) -> Application<FixedClock, SequentialIds> {
-    Application::new(
-        FixedClock(Timestamp::from_unix_millis(millis)),
-        SequentialIds,
-    )
+fn app_at(millis: i64) -> Application<FixedClock, FixedId> {
+    Application::new(FixedClock(Timestamp::from_unix_millis(millis)), FixedId)
 }
 
 fn request(method: Method, path: &str) -> Request {

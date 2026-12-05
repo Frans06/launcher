@@ -1,13 +1,17 @@
 //! The server's request handler, independent of the Workers runtime.
 
-use luncher_api::{HealthResponse, HealthStatus};
+use luncher_api::{
+    ErrorBody, ErrorCode, HealthResponse, HealthStatus, Member, SignInRequest, SignInResponse,
+};
 
-use crate::ports::{Clock, IdGen};
+use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher};
+use crate::session;
 
 /// HTTP method of a [`Request`]. Methods the application does not route are `Other`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
     Get,
+    Post,
     Other,
 }
 
@@ -29,21 +33,34 @@ pub struct Response {
     pub body: Option<String>,
 }
 
-/// Routes requests. Generic over its ports so tests can inject fakes.
-pub struct Application<C, I> {
-    clock: C,
-    #[expect(dead_code, reason = "no route creates records yet")]
-    ids: I,
+/// Everything [`Application`] depends on.
+pub struct Ports<C, I, A, P> {
+    pub clock: C,
+    pub ids: I,
+    pub accounts: A,
+    pub passwords: P,
+    /// HMAC key that signs session tokens. Changing it signs every member out.
+    pub session_key: Vec<u8>,
 }
 
-impl<C: Clock, I: IdGen> Application<C, I> {
-    pub fn new(clock: C, ids: I) -> Self {
-        Self { clock, ids }
+/// Routes requests. Generic over its ports so tests can inject fakes.
+pub struct Application<C, I, A, P> {
+    ports: Ports<C, I, A, P>,
+}
+
+impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A, P> {
+    pub fn new(ports: Ports<C, I, A, P>) -> Self {
+        Self { ports }
     }
 
     pub async fn handle(&self, request: &Request) -> Response {
         match (request.method, request.path.as_str()) {
             (Method::Get, "/health") => self.health(),
+            (Method::Post, "/v1/sign-in") => self.sign_in(request).await,
+            (Method::Get, "/v1/me") => match self.authenticate(request).await {
+                Ok(account) => json(200, &member(account)),
+                Err(response) => response,
+            },
             _ => Response {
                 status: 404,
                 body: None,
@@ -51,13 +68,107 @@ impl<C: Clock, I: IdGen> Application<C, I> {
         }
     }
 
+    async fn sign_in(&self, request: &Request) -> Response {
+        let Some(body) = request
+            .body
+            .as_deref()
+            .and_then(|body| serde_json::from_str::<SignInRequest>(body).ok())
+        else {
+            return error(400, ErrorCode::BadRequest, "body must be a sign-in request");
+        };
+        let email = body.email.trim().to_lowercase();
+        let account = match self.ports.accounts.find_by_email(&email).await {
+            Ok(account) => account,
+            Err(_) => return internal_error(),
+        };
+        let Some(account) = account else {
+            self.ports.passwords.verify_nothing(&body.password);
+            return invalid_credentials();
+        };
+        if !self
+            .ports
+            .passwords
+            .verify(&body.password, &account.password_hash)
+        {
+            return invalid_credentials();
+        }
+        let now = self.ports.clock.now().unix_millis();
+        let (token, claims) = session::issue(&self.ports.session_key, &account.id, now);
+        json(
+            200,
+            &SignInResponse {
+                token,
+                expires_at_ms: claims.expires_at_ms,
+                member: member(account),
+            },
+        )
+    }
+
+    /// The account behind the request's `Authorization: Bearer <token>`, or the 401 or 500
+    /// response to send instead. A token is refused once it expires, once its account is
+    /// removed, or once the account's password changed after the token was issued.
+    async fn authenticate(&self, request: &Request) -> Result<Account, Response> {
+        let now = self.ports.clock.now().unix_millis();
+        let claims = request
+            .authorization
+            .as_deref()
+            .and_then(|header| header.strip_prefix("Bearer "))
+            .and_then(|token| session::verify(&self.ports.session_key, token, now))
+            .ok_or_else(unauthorized)?;
+        let account = self
+            .ports
+            .accounts
+            .find_by_id(&claims.account_id)
+            .await
+            .map_err(|_| internal_error())?
+            .ok_or_else(unauthorized)?;
+        if claims.issued_at_ms < account.password_changed_at.unix_millis() {
+            return Err(unauthorized());
+        }
+        Ok(account)
+    }
+
     fn health(&self) -> Response {
         let body = HealthResponse {
             status: HealthStatus::Ok,
-            server_time_ms: self.clock.now().unix_millis(),
+            server_time_ms: self.ports.clock.now().unix_millis(),
         };
         json(200, &body)
     }
+}
+
+fn member(account: Account) -> Member {
+    Member {
+        id: account.id,
+        name: account.name,
+        email: account.email,
+    }
+}
+
+fn invalid_credentials() -> Response {
+    error(
+        401,
+        ErrorCode::InvalidCredentials,
+        "email or password is wrong",
+    )
+}
+
+fn unauthorized() -> Response {
+    error(401, ErrorCode::Unauthorized, "Sign in again.")
+}
+
+fn internal_error() -> Response {
+    error(500, ErrorCode::Internal, "the server could not answer")
+}
+
+fn error(status: u16, code: ErrorCode, message: &str) -> Response {
+    json(
+        status,
+        &ErrorBody {
+            code,
+            message: message.to_owned(),
+        },
+    )
 }
 
 fn json(status: u16, body: &impl serde::Serialize) -> Response {

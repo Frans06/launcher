@@ -2384,6 +2384,7 @@ version = "0.1.0"
 dependencies = [
  "keyring",
  "luncher-api",
+ "luncher-core",
  "reqwest",
  "serde",
  "serde_json",

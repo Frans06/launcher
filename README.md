@@ -12,6 +12,15 @@ Each day, anyone can start a **Lunch**. Team members join as **Attendees**, and 
   - [0002 Third-party BaaS with manually created accounts](./docs/adr/0002-third-party-baas-with-manually-created-accounts.md) (backend vendor superseded by 0003)
   - [0003 Rust monolith on Cloudflare in a Cargo workspace](./docs/adr/0003-rust-monolith-on-cloudflare.md)
 
+## Development
+
+Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and `cargo install --locked "worker-build@^0.9"`. Run `npm ci` once.
+
+- `cargo test --workspace`: all native tests.
+- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, starts `wrangler dev` and checks the health route.
+- Server: in `crates/server`, run `npx wrangler d1 migrations apply DB --local`, then `npx wrangler dev` (port 8787).
+- Tray app: `cargo run -p luncher-app`. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). The first run registers Luncher to start at login.
+
 ## Before real data goes in
 
 ADR 0003 stores team members' dietary Restrictions with an outside vendor (Cloudflare). Get sign-off from the data-policy owner first.

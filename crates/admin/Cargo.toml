@@ -1,0 +1,11 @@
+[package]
+name = "luncher-admin"
+description = "Admin CLI: create account, remove account, reset password."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "luncher-admin"
+path = "src/main.rs"

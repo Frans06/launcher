@@ -1,0 +1,10 @@
+{
+  "name": "luncher-tooling",
+  "private": true,
+  "scripts": {
+    "smoke": "node --test crates/server/tests/smoke.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

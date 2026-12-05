@@ -1,0 +1,96 @@
+// Cloudflare smoke test: builds the Worker, applies D1 migrations to a fresh local D1,
+// starts `wrangler dev` and checks the production wiring end to end.
+// Run from the repo root with `npm run smoke`. Needs Node 22+, cargo and worker-build.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const serverDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const wrangler = resolve(serverDir, "../../node_modules/.bin/wrangler");
+const persistDir = mkdtempSync(join(tmpdir(), "luncher-smoke-"));
+// The Wrangler build command runs `worker-build`, which `cargo install` puts in $CARGO_HOME/bin.
+const cargoBin = join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin");
+const env = {
+  ...process.env,
+  PATH: `${cargoBin}${delimiter}${process.env.PATH}`,
+  WRANGLER_SEND_METRICS: "false",
+  CI: "true",
+};
+
+let dev;
+let baseUrl;
+
+function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolvePort(port));
+    });
+  });
+}
+
+function runWrangler(args) {
+  return execFileSync(wrangler, args, { cwd: serverDir, env, encoding: "utf8" });
+}
+
+async function waitForHealth(url, deadline) {
+  let lastError;
+  while (Date.now() < deadline) {
+    if (dev.exitCode !== null) throw new Error(`wrangler dev exited with ${dev.exitCode}`);
+    try {
+      return await fetch(url);
+    } catch (error) {
+      lastError = error;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  throw new Error(`no health response before the deadline: ${lastError}`);
+}
+
+before(async () => {
+  runWrangler(["d1", "migrations", "apply", "DB", "--local", "--persist-to", persistDir]);
+  const port = await freePort();
+  baseUrl = `http://127.0.0.1:${port}`;
+  dev = spawn(
+    wrangler,
+    ["dev", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", persistDir],
+    { cwd: serverDir, env, stdio: ["ignore", "inherit", "inherit"], detached: true },
+  );
+});
+
+after(() => {
+  if (dev && dev.exitCode === null) process.kill(-dev.pid, "SIGTERM");
+  rmSync(persistDir, { recursive: true, force: true });
+});
+
+test("local D1 has the migrated schema", () => {
+  const out = runWrangler([
+    "d1", "execute", "DB", "--local", "--persist-to", persistDir, "--json",
+    "--command", "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+  ]);
+  const [{ results }] = JSON.parse(out);
+  assert.deepEqual(results, [{ name: "settings" }]);
+});
+
+test("wrangler dev answers the health route", { timeout: 600_000 }, async () => {
+  const response = await waitForHealth(`${baseUrl}/health`, Date.now() + 590_000);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.status, "ok");
+  assert.ok(Math.abs(body.server_time_ms - Date.now()) < 60_000, `server time ${body.server_time_ms}`);
+});
+
+test("wrangler dev answers an unknown path with 404", { timeout: 600_000 }, async () => {
+  await waitForHealth(`${baseUrl}/health`, Date.now() + 590_000);
+  const response = await fetch(`${baseUrl}/nope`);
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), "");
+});

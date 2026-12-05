@@ -7,12 +7,9 @@ use worker::js_sys::{self, Function, Reflect};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::{Context, D1Database, Date, Env, Headers, console_error, event};
 
-use crate::application::{Application, Method, Ports, Request, Response};
+use crate::application::{Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response};
 use crate::password::Argon2Hasher;
 use crate::ports::{Account, AccountStore, Clock, IdGen, StoreError};
-
-/// Shortest `SESSION_SECRET` the Worker accepts, in bytes.
-const MIN_SESSION_SECRET_LEN: usize = 32;
 
 /// Reads the time from the JavaScript `Date`.
 struct WorkerClock;
@@ -94,15 +91,17 @@ fn store_error(error: worker::Error) -> StoreError {
     error
 }
 
-/// `SESSION_SECRET` as bytes, or `None` (logged) when it is unset or shorter than
-/// [`MIN_SESSION_SECRET_LEN`].
-fn session_key(env: &Env) -> Option<Vec<u8>> {
-    let secret = env.secret("SESSION_SECRET").ok()?.to_string();
-    if secret.len() < MIN_SESSION_SECRET_LEN {
-        console_error!("SESSION_SECRET must be at least {MIN_SESSION_SECRET_LEN} bytes");
-        return None;
+/// `SESSION_SECRET` as bytes. Unset or shorter than [`MIN_SESSION_KEY_LEN`] is logged; the
+/// application then refuses sign-in and protected routes.
+fn session_key(env: &Env) -> Vec<u8> {
+    let secret = env
+        .secret("SESSION_SECRET")
+        .map(|secret| secret.to_string())
+        .unwrap_or_default();
+    if secret.len() < MIN_SESSION_KEY_LEN {
+        console_error!("SESSION_SECRET must be set and at least {MIN_SESSION_KEY_LEN} bytes");
     }
-    Some(secret.into_bytes())
+    secret.into_bytes()
 }
 
 #[event(fetch)]
@@ -111,15 +110,7 @@ async fn fetch(
     env: Env,
     _ctx: Context,
 ) -> worker::Result<worker::Response> {
-    let Some(session_key) = session_key(&env) else {
-        console_error!("SESSION_SECRET is missing or too short; refusing every request");
-        return to_worker(Response {
-            status: 500,
-            body: Some(
-                r#"{"code":"internal","message":"the server is not configured"}"#.to_owned(),
-            ),
-        });
-    };
+    let session_key = session_key(&env);
     let app = Application::new(Ports {
         clock: WorkerClock,
         ids: WorkerIdGen,

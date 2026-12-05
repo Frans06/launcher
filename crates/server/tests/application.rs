@@ -23,16 +23,28 @@ fn app_at(millis: i64) -> Application<FixedClock, FixedId> {
     Application::new(FixedClock(Timestamp::from_unix_millis(millis)), FixedId)
 }
 
+trait HandleBlocking {
+    fn handle_blocking(&self, request: &Request) -> luncher_server::application::Response;
+}
+
+impl HandleBlocking for Application<FixedClock, FixedId> {
+    fn handle_blocking(&self, request: &Request) -> luncher_server::application::Response {
+        pollster::block_on(self.handle(request))
+    }
+}
+
 fn request(method: Method, path: &str) -> Request {
     Request {
         method,
         path: path.to_owned(),
+        authorization: None,
+        body: None,
     }
 }
 
 #[test]
 fn health_answers_ok_with_the_injected_clock_time() {
-    let response = app_at(1_765_000_000_123).handle(&request(Method::Get, "/health"));
+    let response = app_at(1_765_000_000_123).handle_blocking(&request(Method::Get, "/health"));
 
     assert_eq!(response.status, 200);
     let body: HealthResponse =
@@ -48,7 +60,7 @@ fn health_answers_ok_with_the_injected_clock_time() {
 
 #[test]
 fn unknown_path_is_not_found() {
-    let response = app_at(0).handle(&request(Method::Get, "/nope"));
+    let response = app_at(0).handle_blocking(&request(Method::Get, "/nope"));
 
     assert_eq!(response.status, 404);
     assert_eq!(response.body, None);
@@ -56,7 +68,7 @@ fn unknown_path_is_not_found() {
 
 #[test]
 fn health_refuses_other_methods_as_not_found() {
-    let response = app_at(0).handle(&request(Method::Other, "/health"));
+    let response = app_at(0).handle_blocking(&request(Method::Other, "/health"));
 
     assert_eq!(response.status, 404);
 }

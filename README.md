@@ -18,7 +18,7 @@ Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` onc
 
 - `cargo test --workspace`: all native tests.
 - `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in and `/v1/me`.
-- Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes the Worker answers every request with 500.
+- Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes, sign-in and every protected route answer 500; `/health` still answers.
 - Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
 - Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
 

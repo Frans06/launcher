@@ -146,10 +146,15 @@ test("a removed account can no longer use its session", { timeout: 600_000 }, as
   runAdmin(["create", "--name", "Bob", "--email", "bob@example.test"]);
   const reset = runAdmin(["reset-password", "--email", "bob@example.test"]);
   const password = reset.match(/^Password: (\S+)$/m)[1];
-  const session = await (await signIn("bob@example.test", password)).json();
+  const signedIn = await signIn("bob@example.test", password);
+  assert.equal(signedIn.status, 200);
+  const session = await signedIn.json();
+  const headers = { authorization: `Bearer ${session.token}` };
+  assert.equal((await fetch(`${baseUrl}/v1/me`, { headers })).status, 200);
 
   runAdmin(["remove", "--email", "bob@example.test"]);
 
-  const me = await fetch(`${baseUrl}/v1/me`, { headers: { authorization: `Bearer ${session.token}` } });
+  const me = await fetch(`${baseUrl}/v1/me`, { headers });
   assert.equal(me.status, 401);
+  assert.equal((await me.json()).code, "unauthorized");
 });

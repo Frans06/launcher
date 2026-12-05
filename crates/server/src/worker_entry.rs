@@ -39,13 +39,20 @@ impl IdGen for WorkerIdGen {
 }
 
 #[event(fetch)]
-async fn fetch(req: worker::Request, _env: Env, _ctx: Context) -> worker::Result<worker::Response> {
+async fn fetch(
+    mut req: worker::Request,
+    _env: Env,
+    _ctx: Context,
+) -> worker::Result<worker::Response> {
     let app = Application::new(WorkerClock, WorkerIdGen);
+    let body = req.text().await?;
     let request = Request {
         method: method(req.method()),
         path: req.path(),
+        authorization: req.headers().get("authorization")?,
+        body: (!body.is_empty()).then_some(body),
     };
-    to_worker(app.handle(&request))
+    to_worker(app.handle(&request).await)
 }
 
 fn method(method: worker::Method) -> Method {

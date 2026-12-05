@@ -4,7 +4,7 @@ use luncher_api::{
     ErrorBody, ErrorCode, HealthResponse, HealthStatus, Member, SignInRequest, SignInResponse,
 };
 
-use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher};
+use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher, normalize_email};
 use crate::session;
 
 /// HTTP method of a [`Request`]. Methods the application does not route are `Other`.
@@ -76,7 +76,7 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
         else {
             return error(400, ErrorCode::BadRequest, "body must be a sign-in request");
         };
-        let email = body.email.trim().to_lowercase();
+        let email = normalize_email(&body.email);
         let account = match self.ports.accounts.find_by_email(&email).await {
             Ok(account) => account,
             Err(_) => return internal_error(),

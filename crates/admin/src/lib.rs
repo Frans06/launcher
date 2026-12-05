@@ -123,7 +123,7 @@ pub fn execute(
             if name.is_empty() {
                 return Err("the name is blank".to_owned());
             }
-            let email = normalize_email(email)?;
+            let email = checked_email(email)?;
             let password = generate_password(entropy);
             let rows = db.query(&format!(
                 "INSERT INTO team_member (id, name, email, password_hash, password_changed_at) \
@@ -142,7 +142,7 @@ pub fn execute(
             ))
         }
         Command::Remove { email } => {
-            let email = normalize_email(email)?;
+            let email = checked_email(email)?;
             let rows = db.query(&format!(
                 "DELETE FROM team_member WHERE email = {} RETURNING id",
                 quote(&email)
@@ -155,7 +155,7 @@ pub fn execute(
             ))
         }
         Command::ResetPassword { email } => {
-            let email = normalize_email(email)?;
+            let email = checked_email(email)?;
             let password = generate_password(entropy);
             let rows = db.query(&format!(
                 "UPDATE team_member SET password_hash = {}, password_changed_at = {now_ms} \
@@ -182,9 +182,10 @@ fn password_notice(password: &str) -> String {
     format!("Password: {password}\nGive it to them in private. It is not shown again.\n")
 }
 
-/// Trimmed and lowercased, as the `team_member.email` column stores it.
-fn normalize_email(email: &str) -> Result<String, String> {
-    let email = email.trim().to_lowercase();
+/// The email as `team_member.email` stores it, or an error when it has no local part and
+/// domain around an `@`.
+fn checked_email(email: &str) -> Result<String, String> {
+    let email = luncher_server::ports::normalize_email(email);
     match email.split_once('@') {
         Some((local, domain)) if !local.is_empty() && !domain.is_empty() => Ok(email),
         _ => Err(format!("{email:?} is not an email address")),

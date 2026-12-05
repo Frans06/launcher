@@ -70,7 +70,8 @@ async fn session_state(
         .map_or(0, |since| {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
         });
-    Ok(session::restore(store.inner().as_ref(), client.inner().as_ref(), now_ms).await)
+    let now = luncher_core::Timestamp::from_unix_millis(now_ms);
+    Ok(session::restore(store.inner().as_ref(), client.inner().as_ref(), now).await)
 }
 
 /// Signs in. The error is a message for the sign-in screen.

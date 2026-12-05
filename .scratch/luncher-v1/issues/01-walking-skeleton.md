@@ -17,3 +17,7 @@ Status: ready-for-agent
 ## Parent
 
 [Luncher v1 spec](../spec.md)
+
+## Comments
+
+- 2026-12-05: The `create-tauri-ui` frontend ships a debug panel (needs `tauri-plugin-log`) and an external-link guard (needs `tauri-plugin-opener`). Decision: drop both from the frontend (CLI `remove debug-panel`, delete the guard) and keep the Rust side of `app` unchanged. Reason: the Rust side stays as it is, and the status window has no external links yet.

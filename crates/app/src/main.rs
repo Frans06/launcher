@@ -74,10 +74,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let autostart = app.autolaunch();
-            if !autostart.is_enabled()? {
-                autostart.enable()?;
-            }
+            // Rewrites the login item on every start so it points at the current executable.
+            app.autolaunch().enable()?;
 
             let open = MenuItem::with_id(app, "open", "Open Luncher", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

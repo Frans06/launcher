@@ -109,13 +109,17 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
     Ok(Invocation { command, target })
 }
 
+/// The database's current time in Unix milliseconds. The Worker compares it with session
+/// issue times from its own clock, so it must not come from the admin's machine.
+const DB_NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
 /// Runs `command` and returns what to print. A created or reset password is printed once
-/// and stored only as its argon2id hash. `now_ms` becomes the password's change time.
+/// and stored only as its argon2id hash. The database's clock becomes the password's change
+/// time.
 pub fn execute(
     command: &Command,
     db: &impl Database,
     entropy: &impl Entropy,
-    now_ms: i64,
 ) -> Result<String, String> {
     match command {
         Command::Create { name, email } => {
@@ -127,7 +131,7 @@ pub fn execute(
             let password = generate_password(entropy);
             let rows = db.query(&format!(
                 "INSERT INTO team_member (id, name, email, password_hash, password_changed_at) \
-                 VALUES ({}, {}, {}, {}, {now_ms}) ON CONFLICT (email) DO NOTHING RETURNING id",
+                 VALUES ({}, {}, {}, {}, {DB_NOW_MS}) ON CONFLICT (email) DO NOTHING RETURNING id",
                 quote(&generate_id(entropy)),
                 quote(name),
                 quote(&email),
@@ -158,7 +162,7 @@ pub fn execute(
             let email = checked_email(email)?;
             let password = generate_password(entropy);
             let rows = db.query(&format!(
-                "UPDATE team_member SET password_hash = {}, password_changed_at = {now_ms} \
+                "UPDATE team_member SET password_hash = {}, password_changed_at = {DB_NOW_MS} \
                  WHERE email = {} RETURNING id",
                 quote(&hash(&password, entropy)),
                 quote(&email),

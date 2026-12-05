@@ -20,7 +20,7 @@ const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 const MAIN_WINDOW: &str = "main";
 
 /// What the window shows about the server.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct ServerStatus {
     server_url: String,
     reachable: bool,
@@ -116,4 +116,60 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Luncher failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    use luncher_api::{HealthResponse, HealthStatus};
+
+    use super::*;
+
+    struct FakeApiClient(Result<HealthResponse, String>);
+
+    impl ApiClient for FakeApiClient {
+        fn server_url(&self) -> &str {
+            "http://fake.test"
+        }
+
+        async fn health(&self) -> Result<HealthResponse, String> {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_healthy_server_is_reachable_with_its_clock() {
+        let client = FakeApiClient(Ok(HealthResponse {
+            status: HealthStatus::Ok,
+            server_time_ms: 1_765_000_000_123,
+        }));
+
+        let status = tauri::async_runtime::block_on(check_server(&client));
+
+        assert_eq!(
+            status,
+            ServerStatus {
+                server_url: "http://fake.test".to_owned(),
+                reachable: true,
+                server_time_ms: Some(1_765_000_000_123),
+                error: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_health_call_is_unreachable_with_the_reason() {
+        let client = FakeApiClient(Err("connection refused".to_owned()));
+
+        let status = tauri::async_runtime::block_on(check_server(&client));
+
+        assert_eq!(
+            status,
+            ServerStatus {
+                server_url: "http://fake.test".to_owned(),
+                reachable: false,
+                server_time_ms: None,
+                error: Some("connection refused".to_owned()),
+            }
+        );
+    }
 }

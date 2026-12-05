@@ -26,11 +26,16 @@ pub struct Account {
     pub password_changed_at: Timestamp,
 }
 
+/// An email as accounts store it: trimmed and lowercased.
+pub fn normalize_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
 /// The account store could not answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
 
-/// Read access to accounts. Only the admin CLI writes them, so this port has no write.
+/// Read access to accounts.
 pub trait AccountStore {
     /// The account with this trimmed, lowercased email, if any.
     fn find_by_email(

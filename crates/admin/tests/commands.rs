@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use luncher_admin::{Command, Database, Entropy, Invocation, Row, Target, execute, parse};
 use luncher_server::password::Argon2Hasher;
@@ -8,7 +9,20 @@ use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use serde_json::{Value, json};
 
-const NOW_MS: i64 = 1_765_000_000_123;
+fn wall_clock_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    i64::try_from(since.as_millis()).unwrap()
+}
+
+/// Asserts `row`'s `password_changed_at` is the database clock during the command, which
+/// in tests is this machine's clock between `before` and `after`.
+fn assert_changed_between(row: &Row, before: i64, after: i64) {
+    let changed = row["password_changed_at"].as_i64().unwrap();
+    assert!(
+        (before..=after).contains(&changed),
+        "{before} <= {changed} <= {after}"
+    );
+}
 
 /// Stands in for `wrangler d1 execute`: an in-memory SQLite with the server's migrations.
 struct Sqlite(Connection);
@@ -74,7 +88,7 @@ impl Entropy for CountingEntropy {
 }
 
 fn run(db: &Sqlite, entropy: &CountingEntropy, command: Command) -> Result<String, String> {
-    execute(&command, db, entropy, NOW_MS)
+    execute(&command, db, entropy)
 }
 
 fn create(name: &str, email: &str) -> Command {
@@ -99,19 +113,21 @@ fn text<'a>(row: &'a Row, column: &str) -> &'a str {
 #[test]
 fn create_adds_an_account_whose_printed_password_verifies() {
     let db = Sqlite::migrated();
+    let before = wall_clock_ms();
     let output = run(
         &db,
         &CountingEntropy::default(),
         create("Ada", "ada@example.test"),
     )
     .unwrap();
+    let after = wall_clock_ms();
 
     let members = db.members();
     assert_eq!(members.len(), 1);
     let ada = &members[0];
     assert_eq!(text(ada, "name"), "Ada");
     assert_eq!(text(ada, "email"), "ada@example.test");
-    assert_eq!(ada["password_changed_at"], json!(NOW_MS));
+    assert_changed_between(ada, before, after);
     let id = text(ada, "id");
     let groups: Vec<usize> = id.split('-').map(str::len).collect();
     assert_eq!(groups, [8, 4, 4, 4, 12], "{id}");
@@ -237,13 +253,15 @@ fn reset_password_replaces_the_password_and_records_when() {
     let reset = Command::ResetPassword {
         email: "Ada@example.test".to_owned(),
     };
+    let before = wall_clock_ms();
     let output = run(&db, &entropy, reset).unwrap();
+    let after = wall_clock_ms();
 
     let ada = &db.members()[0];
     let hash = text(ada, "password_hash");
     assert!(Argon2Hasher.verify(&printed_password(&output), hash));
     assert!(!Argon2Hasher.verify(&printed_password(&created), hash));
-    assert_eq!(ada["password_changed_at"], json!(NOW_MS));
+    assert_changed_between(ada, before, after);
 }
 
 #[test]

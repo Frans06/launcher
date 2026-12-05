@@ -33,22 +33,30 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: cargo install --locked "worker-build@^0.9"
       - name: Build server for wasm32-unknown-unknown
         working-directory: crates/server
-        run: worker-build --release
+        run: npx wrangler build
       - run: npm run smoke
 
-  app-frontend:
-    name: app frontend typecheck, lint and build
+  app:
+    name: app frontend checks and embedded build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: crates/app/ui
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run build
+      - name: Frontend typecheck, lint and build
+        working-directory: crates/app/ui
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run lint
+          bun run build
+      - name: Install Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the app with ui/dist embedded
+        run: cargo build --release --locked -p luncher-app --features custom-protocol

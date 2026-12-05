@@ -5,6 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 const serverDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = resolve(serverDir, "../../node_modules/.bin/wrangler");
 const persistDir = mkdtempSync(join(tmpdir(), "luncher-smoke-"));
+const sessionSecret = randomBytes(32).toString("hex");
 // The Wrangler build command runs `worker-build`, which `cargo install` puts in $CARGO_HOME/bin.
 const cargoBin = join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin");
 const env = {
@@ -61,7 +63,10 @@ before(async () => {
   baseUrl = `http://127.0.0.1:${port}`;
   dev = spawn(
     wrangler,
-    ["dev", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", persistDir],
+    [
+      "dev", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", persistDir,
+      "--var", `SESSION_SECRET:${sessionSecret}`,
+    ],
     { cwd: serverDir, env, stdio: ["ignore", "inherit", "inherit"], detached: true },
   );
 });

@@ -3,3 +3,4 @@
 /crates/server/build
 /crates/server/.wrangler
 /crates/app/gen
+/crates/server/dist

@@ -26,3 +26,4 @@ Status: ready-for-agent
   - SP2: keep the CI `app` job (frontend typecheck, lint, build, and the release build with `ui/dist` embedded) as an accepted addition. Reason: it is what catches a broken `frontendDist`.
   - S4: keep the hand-written `ServerStatus` TS type until more commands exist; generate types then. S5: keep `src/lib/utils.ts`, which the shadcn CLI's `utils` alias points at.
   - A4: the smoke test checks D1 data through the Worker from ticket 02, when the first route reads `env.DB`. Until then the binding name is not checked through the Worker.
+- 2026-12-05: SP1 is done with a boxed `dyn ApiClient` in Tauri managed state, not with a generic command: Tauri's `generate_handler!` rejects generic arguments. This is the reviewer's second option, "store a boxed client in managed state".

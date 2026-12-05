@@ -79,7 +79,7 @@ fn main() {
 
             // Embedded builds rewrite the login item on every start, so it points at the
             // current executable. Dev builds load the Vite dev server and never register.
-            // A failure to write it is reported and does not stop the app.
+            // A failure to write it goes to stderr and does not stop the app.
             #[cfg(feature = "custom-protocol")]
             if let Err(error) = app.autolaunch().enable() {
                 eprintln!("luncher: could not register the login item: {error}");

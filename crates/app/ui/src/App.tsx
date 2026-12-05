@@ -1,4 +1,8 @@
+import { useState } from "react"
+
+import { SignInForm } from "@/components/sign-in-form"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -8,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { useServerStatus, type ServerStatus } from "@/hooks/use-server-status"
+import { useSession, type Member } from "@/hooks/use-session"
 
 function StatusBadge({ status }: { status: ServerStatus | null }) {
   if (status === null) return <Badge variant="outline">Checking…</Badge>
@@ -26,25 +31,71 @@ function statusDetail(status: ServerStatus) {
   return status.error ?? "No answer"
 }
 
-export function App() {
+function ServerCard() {
   const status = useServerStatus()
 
   return (
-    <div className="flex min-h-svh items-start p-4">
-      <Card className="w-full">
-        <CardHeader>
-          <CardTitle>Server</CardTitle>
-          <CardDescription>{status?.server_url ?? "…"}</CardDescription>
-          <CardAction>
-            <StatusBadge status={status} />
-          </CardAction>
-        </CardHeader>
-        {status && (
-          <CardContent className="text-sm text-muted-foreground">
-            {statusDetail(status)}
-          </CardContent>
-        )}
-      </Card>
+    <Card className="w-full">
+      <CardHeader>
+        <CardTitle>Server</CardTitle>
+        <CardDescription>{status?.server_url ?? "…"}</CardDescription>
+        <CardAction>
+          <StatusBadge status={status} />
+        </CardAction>
+      </CardHeader>
+      {status && (
+        <CardContent className="text-sm text-muted-foreground">
+          {statusDetail(status)}
+        </CardContent>
+      )}
+    </Card>
+  )
+}
+
+function MemberBar({
+  member,
+  onSignOut,
+}: {
+  member: Member
+  onSignOut: () => Promise<string | null>
+}) {
+  const [error, setError] = useState<string | null>(null)
+
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-sm">
+          Signed in as <span className="font-medium">{member.name}</span>
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={async () => setError(await onSignOut())}
+        >
+          Sign out
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function App() {
+  const { state, signIn, signOut } = useSession()
+
+  return (
+    <div className="flex min-h-svh flex-col items-start gap-3 p-4">
+      {state?.status === "signed_out" && <SignInForm onSignIn={signIn} />}
+      {state?.status === "signed_in" && (
+        <>
+          <MemberBar member={state.member} onSignOut={signOut} />
+          <ServerCard />
+        </>
+      )}
     </div>
   )
 }

@@ -9,3 +9,12 @@ publish.workspace = true
 [[bin]]
 name = "luncher-admin"
 path = "src/main.rs"
+
+[dependencies]
+luncher-server = { path = "../server" }
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "0.4.3"
+
+[dev-dependencies]
+rusqlite = { version = "0.43.0", features = ["bundled"] }

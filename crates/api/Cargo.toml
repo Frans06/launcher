@@ -11,3 +11,8 @@ serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+luncher-api = { path = ".", features = ["fixtures"] }
+
+[features]
+# Exposes `fixture(name)`: the JSON contract fixtures, for tests in this and other crates.
+fixtures = []

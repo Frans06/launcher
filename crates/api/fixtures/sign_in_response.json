@@ -1,0 +1,9 @@
+{
+  "token": "eyJzdWIiOiJtZW1iZXItMSJ9.c2lnbmF0dXJl",
+  "expires_at_ms": 1772776000000,
+  "member": {
+    "id": "member-1",
+    "name": "Ada",
+    "email": "ada@example.test"
+  }
+}

@@ -76,6 +76,10 @@ struct World {
 
 impl World {
     fn at(millis: i64) -> Self {
+        Self::with_key(millis, b"a test session key, 32 bytes or more".to_vec())
+    }
+
+    fn with_key(millis: i64, session_key: Vec<u8>) -> Self {
         let now = Rc::new(Cell::new(millis));
         let accounts = FakeAccounts::default();
         let app = Application::new(Ports {
@@ -83,7 +87,7 @@ impl World {
             ids: FixedId,
             accounts: accounts.clone(),
             passwords: PlainHasher,
-            session_key: b"test session key".to_vec(),
+            session_key,
         });
         Self { app, now, accounts }
     }
@@ -146,6 +150,10 @@ fn request(method: Method, path: &str) -> Request {
     }
 }
 
+fn parse_fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
+    serde_json::from_str(fixture(name)).unwrap()
+}
+
 fn parse<T: serde::de::DeserializeOwned>(response: &Response) -> T {
     serde_json::from_str(response.body.as_deref().expect("body")).unwrap()
 }
@@ -183,15 +191,10 @@ fn health_refuses_other_methods_as_not_found() {
 #[test]
 fn sign_in_with_correct_credentials_returns_a_90_day_session() {
     let body = World::with_ada().sign_in_as_ada();
+    let shape: SignInResponse = parse_fixture("sign_in_response.json");
 
-    assert_eq!(
-        body.member,
-        Member {
-            id: "member-1".to_owned(),
-            name: "Ada".to_owned(),
-            email: "ada@example.test".to_owned(),
-        }
-    );
+    assert_eq!(body.member, shape.member);
+    assert_eq!(body.member, parse_fixture::<Member>("me_response.json"));
     assert_eq!(body.expires_at_ms, NOW_MS + 90 * DAY_MS);
     assert!(!body.token.is_empty());
 }
@@ -205,7 +208,10 @@ fn sign_in_with_a_wrong_password_is_refused_as_invalid_credentials() {
     let response = World::with_ada().sign_in(r#"{"email":"ada@example.test","password":"wrong"}"#);
 
     assert_eq!(response.status, 401);
-    assert_eq!(error_code(&response), ErrorCode::InvalidCredentials);
+    assert_eq!(
+        parse::<ErrorBody>(&response),
+        parse_fixture("error_invalid_credentials.json")
+    );
 }
 
 #[test]
@@ -261,7 +267,10 @@ fn sign_in_while_the_store_is_down_is_an_internal_error() {
 
 fn assert_unauthorized(response: &Response) {
     assert_eq!(response.status, 401);
-    assert_eq!(error_code(response), ErrorCode::Unauthorized);
+    assert_eq!(
+        parse::<ErrorBody>(response),
+        parse_fixture("error_unauthorized.json")
+    );
 }
 
 #[test]
@@ -370,4 +379,56 @@ fn no_route_creates_an_account() {
 
         assert_eq!(world.send(request).status, 404, "{path}");
     }
+}
+
+#[test]
+fn health_answers_without_a_valid_session_key() {
+    for key in [Vec::new(), vec![b'k'; 31]] {
+        let response = World::with_key(NOW_MS, key).send(request(Method::Get, "/health"));
+
+        assert_eq!(response.status, 200);
+    }
+}
+
+#[test]
+fn sign_in_and_me_without_a_valid_session_key_are_internal_errors() {
+    for key in [Vec::new(), vec![b'k'; 31]] {
+        let world = World::with_key(NOW_MS, key);
+        world.accounts.accounts.borrow_mut().push(ada());
+
+        let sign_in = world.sign_in(fixture("sign_in_request.json"));
+        let me = world.me_with_token("anything");
+
+        for response in [sign_in, me] {
+            assert_eq!(response.status, 500);
+            assert_eq!(error_code(&response), ErrorCode::Internal);
+        }
+    }
+}
+
+#[test]
+fn a_32_byte_session_key_is_enough() {
+    let world = World::with_key(NOW_MS, vec![b'k'; 32]);
+    world.accounts.accounts.borrow_mut().push(ada());
+
+    world.sign_in_as_ada();
+}
+
+#[test]
+fn sign_in_refuses_a_body_over_4_kib() {
+    let world = World::with_ada();
+    let padded = |len: usize| {
+        let prefix = r#"{"email":"ada@example.test","password":""#;
+        let suffix = r#""}"#;
+        format!(
+            "{prefix}{}{suffix}",
+            "x".repeat(len - prefix.len() - suffix.len())
+        )
+    };
+
+    assert_eq!(world.sign_in(&padded(4096)).status, 401);
+
+    let response = world.sign_in(&padded(4097));
+    assert_eq!(response.status, 400);
+    assert_eq!(error_code(&response), ErrorCode::BadRequest);
 }

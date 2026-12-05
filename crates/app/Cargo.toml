@@ -19,7 +19,12 @@ serde.workspace = true
 tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7.0"
 reqwest = { version = "0.13.5", features = ["json"] }
+keyring = "4.2.0"
+serde_json.workspace = true
 
 [features]
 # Embeds ui/dist into the binary. Without it the app loads the Vite dev server (devUrl).
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+luncher-api = { workspace = true, features = ["fixtures"] }

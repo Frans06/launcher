@@ -1,5 +1,6 @@
 //! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
-//! tray icon. The window shows whether the server is reachable.
+//! tray icon. The window shows the sign-in screen until the member signs in, then whether
+//! the server is reachable. The session is kept in the OS keychain.
 //!
 //! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
 //! address `http://127.0.0.1:8787`.
@@ -7,6 +8,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api_client;
+#[cfg(test)]
+mod fakes;
+mod session;
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -17,6 +21,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_autostart::ManagerExt;
 
 use api_client::{ApiClient, HttpApiClient, SharedApiClient};
+use session::{KeychainSessionStore, SessionState, SharedSessionStore};
 
 const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 const MAIN_WINDOW: &str = "main";
@@ -54,6 +59,43 @@ async fn server_status(client: State<'_, SharedApiClient>) -> Result<ServerStatu
     Ok(check_server(client.inner().as_ref()).await)
 }
 
+/// The session at window load: restored from the keychain and checked with the server.
+#[tauri::command]
+async fn session_state(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<SessionState, ()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+    Ok(session::restore(store.inner().as_ref(), client.inner().as_ref(), now_ms).await)
+}
+
+/// Signs in. The error is a message for the sign-in screen.
+#[tauri::command]
+async fn sign_in(
+    email: String,
+    password: String,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<SessionState, String> {
+    session::sign_in(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        &email,
+        &password,
+    )
+    .await
+}
+
+/// Signs out on this laptop.
+#[tauri::command]
+fn sign_out(store: State<'_, SharedSessionStore>) -> Result<SessionState, String> {
+    session::sign_out(store.inner().as_ref())
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -72,7 +114,13 @@ fn main() {
             None,
         ))
         .manage::<SharedApiClient>(Box::new(HttpApiClient::new(server_url)))
-        .invoke_handler(tauri::generate_handler![server_status])
+        .manage::<SharedSessionStore>(Box::new(KeychainSessionStore))
+        .invoke_handler(tauri::generate_handler![
+            server_status,
+            session_state,
+            sign_in,
+            sign_out
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -131,25 +179,17 @@ mod tests {
     use luncher_api::{HealthResponse, HealthStatus};
 
     use super::*;
-
-    struct FakeApiClient(Result<HealthResponse, String>);
-
-    impl ApiClient for FakeApiClient {
-        fn server_url(&self) -> &str {
-            "http://fake.test"
-        }
-
-        fn health(&self) -> api_client::BoxFuture<'_, Result<HealthResponse, String>> {
-            Box::pin(async move { self.0.clone() })
-        }
-    }
+    use crate::fakes::FakeApiClient;
 
     #[test]
     fn a_healthy_server_is_reachable_with_its_clock() {
-        let client = FakeApiClient(Ok(HealthResponse {
-            status: HealthStatus::Ok,
-            server_time_ms: 1_765_000_000_123,
-        }));
+        let client = FakeApiClient {
+            health: Ok(HealthResponse {
+                status: HealthStatus::Ok,
+                server_time_ms: 1_765_000_000_123,
+            }),
+            ..FakeApiClient::default()
+        };
 
         let status = tauri::async_runtime::block_on(check_server(&client));
 
@@ -166,7 +206,10 @@ mod tests {
 
     #[test]
     fn a_failed_health_call_is_unreachable_with_the_reason() {
-        let client = FakeApiClient(Err("connection refused".to_owned()));
+        let client = FakeApiClient {
+            health: Err("connection refused".to_owned()),
+            ..FakeApiClient::default()
+        };
 
         let status = tauri::async_runtime::block_on(check_server(&client));
 

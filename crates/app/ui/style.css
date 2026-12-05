@@ -1,4 +1,0 @@
-body { font-family: system-ui, sans-serif; margin: 1.5rem; }
-[data-state="reachable"] { color: #1a7f37; }
-[data-state="unreachable"] { color: #cf222e; }
-#server-detail { color: #57606a; font-size: 0.85rem; }

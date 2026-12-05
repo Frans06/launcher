@@ -38,3 +38,17 @@ jobs:
         working-directory: crates/server
         run: worker-build --release
       - run: npm run smoke
+
+  app-frontend:
+    name: app frontend typecheck, lint and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/app/ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - run: bun run build

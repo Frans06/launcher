@@ -21,3 +21,8 @@ Status: ready-for-agent
 ## Comments
 
 - 2026-12-05: The `create-tauri-ui` frontend ships a debug panel (needs `tauri-plugin-log`) and an external-link guard (needs `tauri-plugin-opener`). Decision: drop both from the frontend (CLI `remove debug-panel`, delete the guard) and keep the Rust side of `app` unchanged. Reason: the Rust side stays as it is, and the status window has no external links yet.
+- 2026-12-05: Review decisions (code review of 15ec9cb..82ab531):
+  - S1/SP1: the `app` crate's `check_server` with a fake `ApiClient` is a confirmed test seam; `server_status` becomes generic over `ApiClient`. Reason: the spec says the `app` crate injects its `ApiClient`.
+  - SP2: keep the CI `app` job (frontend typecheck, lint, build, and the release build with `ui/dist` embedded) as an accepted addition. Reason: it is what catches a broken `frontendDist`.
+  - S4: keep the hand-written `ServerStatus` TS type until more commands exist; generate types then. S5: keep `src/lib/utils.ts`, which the shadcn CLI's `utils` alias points at.
+  - A4: the smoke test checks D1 data through the Worker from ticket 02, when the first route reads `env.DB`. Until then the binding name is not checked through the Worker.

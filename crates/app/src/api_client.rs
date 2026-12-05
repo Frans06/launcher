@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use luncher_api::HealthResponse;
+use luncher_api::{ErrorBody, ErrorCode, HealthResponse, Member, SignInRequest, SignInResponse};
 
 /// A boxed, sendable future, so that [`ApiClient`] can be used as a trait object.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -16,10 +16,66 @@ pub trait ApiClient {
 
     /// `GET /health`. Errors carry a human-readable reason.
     fn health(&self) -> BoxFuture<'_, Result<HealthResponse, String>>;
+
+    /// `POST /v1/sign-in`.
+    fn sign_in(&self, request: SignInRequest) -> BoxFuture<'_, Result<SignInResponse, ApiError>>;
+
+    /// `GET /v1/me` with the session `token`.
+    fn me(&self, token: String) -> BoxFuture<'_, Result<Member, ApiError>>;
 }
+
+/// How long the app waits for any server answer.
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The [`ApiClient`] the app registers in Tauri managed state.
 pub type SharedApiClient = Box<dyn ApiClient + Send + Sync>;
+
+/// Why a call to an authenticated or sign-in route failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiError {
+    /// The email or password is wrong.
+    InvalidCredentials,
+    /// The session token was refused: the member must sign in again.
+    Unauthorized,
+    /// No answer from the server. Carries the transport error.
+    Unreachable(String),
+    /// The server answered with another error or an unexpected body.
+    Server(String),
+}
+
+/// Maps a response status and body to the route's wire type or an [`ApiError`].
+pub fn parse_response<T: serde::de::DeserializeOwned>(
+    status: u16,
+    body: &str,
+) -> Result<T, ApiError> {
+    if (200..300).contains(&status) {
+        return serde_json::from_str(body)
+            .map_err(|error| ApiError::Server(format!("unexpected response: {error}")));
+    }
+    match serde_json::from_str::<ErrorBody>(body) {
+        Ok(ErrorBody {
+            code: ErrorCode::InvalidCredentials,
+            ..
+        }) => Err(ApiError::InvalidCredentials),
+        Ok(ErrorBody {
+            code: ErrorCode::Unauthorized,
+            ..
+        }) => Err(ApiError::Unauthorized),
+        Ok(ErrorBody { message, .. }) => Err(ApiError::Server(message)),
+        Err(_) => Err(ApiError::Server(format!("HTTP {status}"))),
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ApiError::InvalidCredentials => f.write_str("Email or password is wrong."),
+            ApiError::Unauthorized => f.write_str("Your session has ended. Sign in again."),
+            ApiError::Unreachable(reason) => write!(f, "Cannot reach the server: {reason}"),
+            ApiError::Server(message) => write!(f, "The server could not answer: {message}"),
+        }
+    }
+}
 
 /// [`ApiClient`] over HTTP with `reqwest`.
 pub struct HttpApiClient {
@@ -47,7 +103,7 @@ impl ApiClient for HttpApiClient {
             let response = self
                 .http
                 .get(format!("{}/health", self.base_url))
-                .timeout(std::time::Duration::from_secs(3))
+                .timeout(TIMEOUT)
                 .send()
                 .await
                 .map_err(|error| error.to_string())?
@@ -55,5 +111,108 @@ impl ApiClient for HttpApiClient {
                 .map_err(|error| error.to_string())?;
             response.json().await.map_err(|error| error.to_string())
         })
+    }
+
+    fn sign_in(&self, request: SignInRequest) -> BoxFuture<'_, Result<SignInResponse, ApiError>> {
+        Box::pin(async move {
+            let request = self
+                .http
+                .post(format!("{}/v1/sign-in", self.base_url))
+                .json(&request);
+            send(request).await
+        })
+    }
+
+    fn me(&self, token: String) -> BoxFuture<'_, Result<Member, ApiError>> {
+        Box::pin(async move {
+            let request = self
+                .http
+                .get(format!("{}/v1/me", self.base_url))
+                .bearer_auth(token);
+            send(request).await
+        })
+    }
+}
+
+async fn send<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T, ApiError> {
+    let unreachable = |error: reqwest::Error| ApiError::Unreachable(error.to_string());
+    let response = request.timeout(TIMEOUT).send().await.map_err(unreachable)?;
+    let status = response.status().as_u16();
+    let body = response.text().await.map_err(unreachable)?;
+    parse_response(status, &body)
+}
+
+#[cfg(test)]
+mod tests {
+    use luncher_api::{Member, SignInResponse, fixture};
+
+    use super::*;
+
+    fn parsed<T: serde::de::DeserializeOwned>(name: &str) -> T {
+        serde_json::from_str(fixture(name)).unwrap()
+    }
+
+    #[test]
+    fn a_successful_sign_in_parses_into_the_session() {
+        let response = parse_response::<SignInResponse>(200, fixture("sign_in_response.json"));
+
+        assert_eq!(response, Ok(parsed("sign_in_response.json")));
+    }
+
+    #[test]
+    fn a_successful_me_parses_into_the_member() {
+        let response = parse_response::<Member>(200, fixture("me_response.json"));
+
+        assert_eq!(response, Ok(parsed("me_response.json")));
+    }
+
+    #[test]
+    fn wrong_credentials_parse_into_invalid_credentials() {
+        let response =
+            parse_response::<SignInResponse>(401, fixture("error_invalid_credentials.json"));
+
+        assert_eq!(response, Err(ApiError::InvalidCredentials));
+    }
+
+    #[test]
+    fn a_refused_token_parses_into_unauthorized() {
+        let response = parse_response::<Member>(401, fixture("error_unauthorized.json"));
+
+        assert_eq!(response, Err(ApiError::Unauthorized));
+    }
+
+    #[test]
+    fn other_error_bodies_keep_the_server_message() {
+        for body in [
+            r#"{"code":"internal","message":"the server could not answer"}"#,
+            r#"{"code":"rate_limited","message":"the server could not answer"}"#,
+        ] {
+            let response = parse_response::<Member>(500, body);
+
+            assert_eq!(
+                response,
+                Err(ApiError::Server("the server could not answer".to_owned())),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_without_a_json_body_names_the_status() {
+        let response = parse_response::<Member>(502, "<html>Bad gateway</html>");
+
+        assert!(
+            matches!(&response, Err(ApiError::Server(message)) if message.contains("502")),
+            "{response:?}"
+        );
+    }
+
+    #[test]
+    fn a_success_with_an_unexpected_body_is_a_server_error() {
+        let response = parse_response::<Member>(200, r#"{"id":"member-1"}"#);
+
+        assert!(matches!(response, Err(ApiError::Server(_))), "{response:?}");
     }
 }

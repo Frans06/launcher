@@ -14,7 +14,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
-use api_client::{ApiClient, HttpApiClient};
+use api_client::{ApiClient, HttpApiClient, SharedApiClient};
 
 const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 const MAIN_WINDOW: &str = "main";
@@ -28,7 +28,7 @@ struct ServerStatus {
     error: Option<String>,
 }
 
-async fn check_server(client: &impl ApiClient) -> ServerStatus {
+async fn check_server(client: &(impl ApiClient + ?Sized)) -> ServerStatus {
     let server_url = client.server_url().to_owned();
     match client.health().await {
         Ok(health) => ServerStatus {
@@ -46,9 +46,10 @@ async fn check_server(client: &impl ApiClient) -> ServerStatus {
     }
 }
 
+/// Reports the server status through the [`SharedApiClient`] in managed state.
 #[tauri::command]
-async fn server_status(client: State<'_, HttpApiClient>) -> Result<ServerStatus, ()> {
-    Ok(check_server(client.inner()).await)
+async fn server_status(client: State<'_, SharedApiClient>) -> Result<ServerStatus, ()> {
+    Ok(check_server(client.inner().as_ref()).await)
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -68,7 +69,7 @@ fn main() {
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .manage(HttpApiClient::new(server_url))
+        .manage::<SharedApiClient>(Box::new(HttpApiClient::new(server_url)))
         .invoke_handler(tauri::generate_handler![server_status])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -131,8 +132,8 @@ mod tests {
             "http://fake.test"
         }
 
-        async fn health(&self) -> Result<HealthResponse, String> {
-            self.0.clone()
+        fn health(&self) -> api_client::BoxFuture<'_, Result<HealthResponse, String>> {
+            Box::pin(async move { self.0.clone() })
         }
     }
 

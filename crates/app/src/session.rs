@@ -1,6 +1,7 @@
 //! The member's session: kept in the OS keychain, so a member signs in once per laptop.
 
 use luncher_api::{Member, SignInRequest};
+use luncher_core::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::api_client::{ApiClient, ApiError};
@@ -77,7 +78,7 @@ pub enum SessionState {
 pub async fn restore(
     store: &(impl SessionStore + ?Sized),
     client: &(impl ApiClient + ?Sized),
-    now_ms: i64,
+    now: Timestamp,
 ) -> SessionState {
     let stored = match store.load() {
         Ok(Some(stored)) => stored,
@@ -87,7 +88,7 @@ pub async fn restore(
             return SessionState::SignedOut;
         }
     };
-    if now_ms >= stored.expires_at_ms {
+    if now.unix_millis() >= stored.expires_at_ms {
         forget(store);
         return SessionState::SignedOut;
     }
@@ -167,6 +168,10 @@ mod tests {
 
     const NOW_MS: i64 = 1_765_000_000_123;
 
+    fn now() -> Timestamp {
+        Timestamp::from_unix_millis(NOW_MS)
+    }
+
     fn block_on<T>(future: impl Future<Output = T>) -> T {
         tauri::async_runtime::block_on(future)
     }
@@ -197,7 +202,7 @@ mod tests {
         let client = FakeApiClient::default();
 
         assert_eq!(
-            block_on(restore(&store, &client, NOW_MS)),
+            block_on(restore(&store, &client, now())),
             SessionState::SignedOut
         );
         assert_eq!(client.calls(), Vec::<String>::new());
@@ -215,7 +220,7 @@ mod tests {
             ..FakeApiClient::default()
         };
 
-        let state = block_on(restore(&store, &client, NOW_MS));
+        let state = block_on(restore(&store, &client, now()));
 
         assert_eq!(state, signed_in(renamed.clone()));
         assert_eq!(client.calls(), ["me stored-token"]);
@@ -231,7 +236,7 @@ mod tests {
         };
 
         assert_eq!(
-            block_on(restore(&store, &client, NOW_MS)),
+            block_on(restore(&store, &client, now())),
             SessionState::SignedOut
         );
         assert_eq!(store.stored(), None);
@@ -249,7 +254,7 @@ mod tests {
                 ..FakeApiClient::default()
             };
 
-            assert_eq!(block_on(restore(&store, &client, NOW_MS)), signed_in(ada()));
+            assert_eq!(block_on(restore(&store, &client, now())), signed_in(ada()));
             assert_eq!(store.stored(), Some(stored(NOW_MS + 1)));
         }
     }
@@ -263,7 +268,7 @@ mod tests {
         };
 
         assert_eq!(
-            block_on(restore(&store, &client, NOW_MS)),
+            block_on(restore(&store, &client, now())),
             SessionState::SignedOut
         );
         assert_eq!(store.stored(), None);
@@ -277,7 +282,7 @@ mod tests {
             ..FakeSessionStore::default()
         };
 
-        let state = block_on(restore(&store, &FakeApiClient::default(), NOW_MS));
+        let state = block_on(restore(&store, &FakeApiClient::default(), now()));
 
         assert_eq!(state, SessionState::SignedOut);
     }

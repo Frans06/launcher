@@ -13,7 +13,7 @@ pub const PARALLELISM: u32 = 1;
 
 /// A hash of no member's password with the same parameters as [`hash`], verified when the
 /// email is unknown.
-const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$bm90LWEtcmVhbC1zYWx0$0000000000000000000000000000000000000000000";
+pub const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$bm90LWEtcmVhbC1zYWx0$0000000000000000000000000000000000000000000";
 
 /// The argon2id PHC string for `password` with this `salt` (16 random bytes from the caller).
 pub fn hash(password: &str, salt: &[u8; 16]) -> String {

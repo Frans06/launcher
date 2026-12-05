@@ -14,18 +14,24 @@ const POLL_MS = 5000
 
 /**
  * Polls the `server_status` command while the window is visible, and refreshes when the
- * window gains focus. A hidden tray window sends no requests. `null` until the first answer.
+ * window gains focus. A hidden tray window sends no requests. An answer older than the
+ * newest one already shown is dropped. `null` until the first answer.
  */
 export function useServerStatus(): ServerStatus | null {
   const [status, setStatus] = useState<ServerStatus | null>(null)
 
   useEffect(() => {
     let active = true
+    let lastSent = 0
+    let lastApplied = 0
     const appWindow = getCurrentWindow()
 
     const refresh = async () => {
+      const sequence = ++lastSent
       const next = await invoke<ServerStatus>("server_status")
-      if (active) setStatus(next)
+      if (!active || sequence < lastApplied) return
+      lastApplied = sequence
+      setStatus(next)
     }
     const refreshIfVisible = async () => {
       if (await appWindow.isVisible()) await refresh()

@@ -4,3 +4,4 @@
 /crates/server/.wrangler
 /crates/app/gen
 /crates/server/dist
+/crates/server/.dev.vars

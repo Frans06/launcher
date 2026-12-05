@@ -16,6 +16,10 @@ pub struct Request {
     pub method: Method,
     /// URL path without query string, for example `/health`.
     pub path: String,
+    /// Value of the `Authorization` header, if present.
+    pub authorization: Option<String>,
+    /// Request body as text, if present.
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +41,7 @@ impl<C: Clock, I: IdGen> Application<C, I> {
         Self { clock, ids }
     }
 
-    pub fn handle(&self, request: &Request) -> Response {
+    pub async fn handle(&self, request: &Request) -> Response {
         match (request.method, request.path.as_str()) {
             (Method::Get, "/health") => self.health(),
             _ => Response {

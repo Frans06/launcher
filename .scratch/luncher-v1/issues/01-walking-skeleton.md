@@ -28,3 +28,7 @@ Status: ready-for-agent
   - A4: the smoke test checks D1 data through the Worker from ticket 02, when the first route reads `env.DB`. Until then the binding name is not checked through the Worker.
 - 2026-12-05: SP1 is done with a boxed `dyn ApiClient` in Tauri managed state, not with a generic command: Tauri's `generate_handler!` rejects generic arguments. This is the reviewer's second option, "store a boxed client in managed state".
 - 2026-12-05: Follow-up review fixes: only `custom-protocol` (embedded) builds register the login item, and a registration error does not stop the app (A5, SP3). The window drops a status answer older than the one it shows (A6).
+- 2026-12-05: Round 3 review decisions:
+  - S8: no test for the status hook's out-of-order drop rule. Reason: the spec says the React frontend has no automated tests in v1. A throwaway QA harness passed 6 of 6 ordering cases.
+  - S9: no automated test for the login item registration branch (dev builds skip it; an error does not stop startup). Reason: manual QA covers autostart (scenario N4: start an embedded release build, check that `~/Library/LaunchAgents/Luncher.plist` names it, check that a dev run leaves it unchanged, and check that a read-only plist still lets the app start).
+  - SP4, A7: fixed in d58cfed (README note on clearing a stale dev login item; the comment says registration errors go to stderr).

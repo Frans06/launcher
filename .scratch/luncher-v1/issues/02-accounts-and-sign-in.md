@@ -18,3 +18,7 @@ Blocked by: 01
 ## Parent
 
 [Luncher v1 spec](../spec.md)
+
+## Comments
+
+- 2026-12-05: The user chose stacked PRs: this ticket starts on branch `feat/02-accounts-and-sign-in`, cut from `feat/01-walking-skeleton` (PR #1, open), and its PR targets that branch. `Blocked by: 01` is treated as satisfied for starting work. The ticket still closes only after its commits merge into `main`.

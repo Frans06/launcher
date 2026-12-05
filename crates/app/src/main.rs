@@ -12,7 +12,9 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
+#[cfg(feature = "custom-protocol")]
+use tauri_plugin_autostart::ManagerExt;
 
 use api_client::{ApiClient, HttpApiClient, SharedApiClient};
 
@@ -75,8 +77,13 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            // Rewrites the login item on every start so it points at the current executable.
-            app.autolaunch().enable()?;
+            // Embedded builds rewrite the login item on every start, so it points at the
+            // current executable. Dev builds load the Vite dev server and never register.
+            // A failure to write it is reported and does not stop the app.
+            #[cfg(feature = "custom-protocol")]
+            if let Err(error) = app.autolaunch().enable() {
+                eprintln!("luncher: could not register the login item: {error}");
+            }
 
             let open = MenuItem::with_id(app, "open", "Open Luncher", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

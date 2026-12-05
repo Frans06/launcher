@@ -20,7 +20,7 @@ Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` onc
 - `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, starts `wrangler dev` and checks the health route.
 - Server: in `crates/server`, run `npx wrangler d1 migrations apply DB --local`, then `npx wrangler dev` (port 8787).
 - Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
-- Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). The first run registers Luncher to start at login.
+- Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not.
 
 ## Before real data goes in
 

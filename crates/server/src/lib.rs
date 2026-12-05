@@ -2,7 +2,9 @@
 //! the `wasm32` entry point wires it to Cloudflare bindings.
 
 pub mod application;
+pub mod password;
 pub mod ports;
+pub mod session;
 
 #[cfg(target_arch = "wasm32")]
 mod worker_entry;

@@ -33,13 +33,21 @@ pub struct Response {
     pub body: Option<String>,
 }
 
+/// Shortest session key the application accepts, in bytes.
+pub const MIN_SESSION_KEY_LEN: usize = 32;
+
+/// Largest sign-in body the application reads, in bytes.
+pub const MAX_SIGN_IN_BODY_LEN: usize = 4096;
+
 /// Everything [`Application`] depends on.
 pub struct Ports<C, I, A, P> {
     pub clock: C,
     pub ids: I,
     pub accounts: A,
     pub passwords: P,
-    /// HMAC key that signs session tokens. Changing it signs every member out.
+    /// HMAC key that signs session tokens. Changing it signs every member out. A key shorter
+    /// than [`MIN_SESSION_KEY_LEN`] bytes, empty included, makes sign-in and every protected
+    /// route answer 500; `/health` still answers.
     pub session_key: Vec<u8>,
 }
 
@@ -69,9 +77,13 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
     }
 
     async fn sign_in(&self, request: &Request) -> Response {
+        let Some(key) = self.session_key() else {
+            return not_configured();
+        };
         let Some(body) = request
             .body
             .as_deref()
+            .filter(|body| body.len() <= MAX_SIGN_IN_BODY_LEN)
             .and_then(|body| serde_json::from_str::<SignInRequest>(body).ok())
         else {
             return error(400, ErrorCode::BadRequest, "body must be a sign-in request");
@@ -93,7 +105,7 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
             return invalid_credentials();
         }
         let now = self.ports.clock.now().unix_millis();
-        let (token, claims) = session::issue(&self.ports.session_key, &account.id, now);
+        let (token, claims) = session::issue(key, &account.id, now);
         json(
             200,
             &SignInResponse {
@@ -108,12 +120,13 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
     /// response to send instead. A token is refused once it expires, once its account is
     /// removed, or once the account's password changed after the token was issued.
     async fn authenticate(&self, request: &Request) -> Result<Account, Response> {
+        let key = self.session_key().ok_or_else(not_configured)?;
         let now = self.ports.clock.now().unix_millis();
         let claims = request
             .authorization
             .as_deref()
             .and_then(|header| header.strip_prefix("Bearer "))
-            .and_then(|token| session::verify(&self.ports.session_key, token, now))
+            .and_then(|token| session::verify(key, token, now))
             .ok_or_else(unauthorized)?;
         let account = self
             .ports
@@ -126,6 +139,11 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
             return Err(unauthorized());
         }
         Ok(account)
+    }
+
+    fn session_key(&self) -> Option<&[u8]> {
+        let key = self.ports.session_key.as_slice();
+        (key.len() >= MIN_SESSION_KEY_LEN).then_some(key)
     }
 
     fn health(&self) -> Response {
@@ -149,12 +167,16 @@ fn invalid_credentials() -> Response {
     error(
         401,
         ErrorCode::InvalidCredentials,
-        "email or password is wrong",
+        "Email or password is wrong.",
     )
 }
 
 fn unauthorized() -> Response {
     error(401, ErrorCode::Unauthorized, "Sign in again.")
+}
+
+fn not_configured() -> Response {
+    error(500, ErrorCode::Internal, "the server is not configured")
 }
 
 fn internal_error() -> Response {

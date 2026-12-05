@@ -1,0 +1,121 @@
+//! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
+//! tray icon. The window shows whether the server is reachable.
+//!
+//! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
+//! address `http://127.0.0.1:8787`.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api_client;
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+use api_client::{ApiClient, HttpApiClient};
+
+const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
+const MAIN_WINDOW: &str = "main";
+
+/// What the window shows about the server.
+#[derive(Debug, Serialize)]
+struct ServerStatus {
+    server_url: String,
+    reachable: bool,
+    server_time_ms: Option<i64>,
+    error: Option<String>,
+}
+
+async fn check_server(client: &impl ApiClient) -> ServerStatus {
+    let server_url = client.server_url().to_owned();
+    match client.health().await {
+        Ok(health) => ServerStatus {
+            server_url,
+            reachable: true,
+            server_time_ms: Some(health.server_time_ms),
+            error: None,
+        },
+        Err(error) => ServerStatus {
+            server_url,
+            reachable: false,
+            server_time_ms: None,
+            error: Some(error),
+        },
+    }
+}
+
+#[tauri::command]
+async fn server_status(client: State<'_, HttpApiClient>) -> Result<ServerStatus, ()> {
+    Ok(check_server(client.inner()).await)
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn main() {
+    let server_url =
+        std::env::var("LUNCHER_SERVER_URL").unwrap_or_else(|_| DEFAULT_SERVER_URL.to_owned());
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .manage(HttpApiClient::new(server_url))
+        .invoke_handler(tauri::generate_handler![server_status])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let autostart = app.autolaunch();
+            if !autostart.is_enabled()? {
+                autostart.enable()?;
+            }
+
+            let open = MenuItem::with_id(app, "open", "Open Luncher", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let icon = app
+                .default_window_icon()
+                .cloned()
+                .expect("bundle.icon sets the window icon");
+
+            TrayIconBuilder::with_id("luncher")
+                .icon(icon)
+                .tooltip("Luncher")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Luncher failed to start");
+}

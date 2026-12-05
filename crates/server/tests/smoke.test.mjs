@@ -1,5 +1,6 @@
 // Cloudflare smoke test: builds the Worker, applies D1 migrations to a fresh local D1,
-// starts `wrangler dev` and checks the production wiring end to end.
+// creates an account with the admin CLI, starts `wrangler dev` and checks the production
+// wiring end to end.
 // Run from the repo root with `npm run smoke`. Needs Node 22+, cargo and worker-build.
 
 import { test, before, after } from "node:test";
@@ -27,6 +28,7 @@ const env = {
 
 let dev;
 let baseUrl;
+let adaPassword;
 
 function freePort() {
   return new Promise((resolvePort, reject) => {
@@ -37,6 +39,14 @@ function freePort() {
       probe.close(() => resolvePort(port));
     });
   });
+}
+
+function runAdmin(args) {
+  return execFileSync(
+    "cargo",
+    ["run", "--quiet", "--locked", "-p", "luncher-admin", "--", ...args, "--local", "--persist-to", persistDir],
+    { cwd: serverDir, env, encoding: "utf8" },
+  );
 }
 
 function runWrangler(args) {
@@ -59,6 +69,8 @@ async function waitForHealth(url, deadline) {
 
 before(async () => {
   runWrangler(["d1", "migrations", "apply", "DB", "--local", "--persist-to", persistDir]);
+  const created = runAdmin(["create", "--name", "Ada", "--email", "ada@example.test"]);
+  adaPassword = created.match(/^Password: (\S+)$/m)[1];
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
   dev = spawn(
@@ -98,4 +110,46 @@ test("wrangler dev answers an unknown path with 404", { timeout: 600_000 }, asyn
   const response = await fetch(`${baseUrl}/nope`);
   assert.equal(response.status, 404);
   assert.equal(await response.text(), "");
+});
+
+async function signIn(email, password) {
+  await waitForHealth(`${baseUrl}/health`, Date.now() + 590_000);
+  return fetch(`${baseUrl}/v1/sign-in`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+test("an account the admin CLI created signs in and reads /v1/me", { timeout: 600_000 }, async () => {
+  const signIn200 = await signIn("Ada@Example.test", adaPassword);
+  assert.equal(signIn200.status, 200);
+  const session = await signIn200.json();
+  assert.deepEqual(session.member, { id: session.member.id, name: "Ada", email: "ada@example.test" });
+
+  const me = await fetch(`${baseUrl}/v1/me`, { headers: { authorization: `Bearer ${session.token}` } });
+  assert.equal(me.status, 200);
+  assert.deepEqual(await me.json(), session.member);
+});
+
+test("a wrong password and a missing token are refused", { timeout: 600_000 }, async () => {
+  const wrong = await signIn("ada@example.test", "not the password");
+  assert.equal(wrong.status, 401);
+  assert.equal((await wrong.json()).code, "invalid_credentials");
+
+  const me = await fetch(`${baseUrl}/v1/me`);
+  assert.equal(me.status, 401);
+  assert.equal((await me.json()).code, "unauthorized");
+});
+
+test("a removed account can no longer use its session", { timeout: 600_000 }, async () => {
+  runAdmin(["create", "--name", "Bob", "--email", "bob@example.test"]);
+  const reset = runAdmin(["reset-password", "--email", "bob@example.test"]);
+  const password = reset.match(/^Password: (\S+)$/m)[1];
+  const session = await (await signIn("bob@example.test", password)).json();
+
+  runAdmin(["remove", "--email", "bob@example.test"]);
+
+  const me = await fetch(`${baseUrl}/v1/me`, { headers: { authorization: `Bearer ${session.token}` } });
+  assert.equal(me.status, 401);
 });

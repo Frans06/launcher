@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use luncher_admin::{Database, Entropy, Row, Target, USAGE, execute, parse};
 
@@ -36,12 +35,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the clock is after 1970")
-        .as_millis();
-    let now_ms = i64::try_from(now_ms).expect("current time fits in i64 millis");
-    match execute(&invocation.command, &db, &OsEntropy, now_ms) {
+    match execute(&invocation.command, &db, &OsEntropy) {
         Ok(output) => {
             print!("{output}");
             ExitCode::SUCCESS

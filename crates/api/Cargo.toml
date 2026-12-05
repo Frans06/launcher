@@ -1,0 +1,13 @@
+[package]
+name = "luncher-api"
+description = "Wire contract shared by the app and the server: requests, responses and events."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

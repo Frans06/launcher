@@ -1,0 +1,14 @@
+name = "luncher-server"
+main = "build/index.js"
+compatibility_date = "2026-11-01"
+
+[build]
+command = "cargo install -q --locked \"worker-build@^0.9\" && worker-build --release"
+
+# Local development uses this binding with a local D1. Deploying needs the id of a
+# real D1 database (`wrangler d1 create luncher`).
+[[d1_databases]]
+binding = "DB"
+database_name = "luncher"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

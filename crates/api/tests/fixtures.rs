@@ -1,6 +1,9 @@
 //! Every fixture deserializes into its wire type and serializes back to the same JSON.
 
-use luncher_api::{ErrorBody, HealthResponse, Member, SignInRequest, SignInResponse, fixture};
+use luncher_api::{
+    CreateRestrictionRequest, ErrorBody, ErrorCode, HealthResponse, Member, MemberRestrictions,
+    Place, PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -49,4 +52,46 @@ fn an_error_code_from_a_newer_server_still_deserializes() {
         serde_json::from_str(r#"{"code":"rate_limited","message":"Slow down."}"#).unwrap();
     assert_eq!(body.code, luncher_api::ErrorCode::Unknown);
     assert_eq!(body.message, "Slow down.");
+}
+
+#[test]
+fn restriction_fixtures_round_trip() {
+    round_trips::<Vec<Restriction>>("restrictions_response.json");
+    round_trips::<CreateRestrictionRequest>("create_restriction_request.json");
+    round_trips::<Restriction>("restriction_response.json");
+    round_trips::<MemberRestrictions>("member_restrictions.json");
+}
+
+#[test]
+fn place_fixtures_round_trip() {
+    round_trips::<PlaceInput>("place_input.json");
+    round_trips::<Place>("place_response.json");
+    round_trips::<Vec<Place>>("places_response.json");
+}
+
+#[test]
+fn new_error_fixtures_round_trip() {
+    for (name, code) in [
+        ("error_forbidden.json", ErrorCode::Forbidden),
+        ("error_not_found.json", ErrorCode::NotFound),
+        ("error_conflict.json", ErrorCode::Conflict),
+    ] {
+        round_trips::<ErrorBody>(name);
+        assert_eq!(
+            serde_json::from_str::<ErrorBody>(fixture(name))
+                .unwrap()
+                .code,
+            code
+        );
+    }
+}
+
+#[test]
+fn every_service_has_a_snake_case_name() {
+    let names =
+        serde_json::to_value([Service::DineIn, Service::Takeaway, Service::Delivery]).unwrap();
+    assert_eq!(
+        names,
+        serde_json::json!(["dine_in", "takeaway", "delivery"])
+    );
 }

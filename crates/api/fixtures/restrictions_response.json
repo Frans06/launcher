@@ -1,0 +1,10 @@
+[
+  {
+    "id": "restriction-vegetarian",
+    "name": "Vegetarian"
+  },
+  {
+    "id": "restriction-gluten-free",
+    "name": "Gluten-free"
+  }
+]

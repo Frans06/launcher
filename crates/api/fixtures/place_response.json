@@ -1,0 +1,7 @@
+{
+  "id": "place-green-bowl",
+  "name": "Green Bowl",
+  "walk_minutes": 7,
+  "services": ["dine_in", "takeaway"],
+  "served_restriction_ids": ["restriction-vegetarian"]
+}

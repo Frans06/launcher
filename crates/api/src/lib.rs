@@ -44,6 +44,57 @@ pub struct Member {
     pub email: String,
 }
 
+/// A Restriction on the team's shared list. `GET /v1/restrictions` returns a list of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Restriction {
+    pub id: String,
+    pub name: String,
+}
+
+/// Body of `POST /v1/restrictions`, which answers 201 with the new [`Restriction`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateRestrictionRequest {
+    pub name: String,
+}
+
+/// A member's own Restrictions. Body of `GET` and `PUT /v1/members/{member_id}/restrictions`;
+/// the `PUT` replaces the whole list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberRestrictions {
+    pub restriction_ids: Vec<String>,
+}
+
+/// How a Place can feed the team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    DineIn,
+    Takeaway,
+    Delivery,
+}
+
+/// A Place as the API shows it. `GET /v1/places` returns a list of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    /// One-way walking minutes from the office.
+    pub walk_minutes: u32,
+    pub services: Vec<Service>,
+    /// Restrictions marked as served. Any other Restriction counts as not served.
+    pub served_restriction_ids: Vec<String>,
+}
+
+/// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
+/// both with the resulting [`Place`]. A Place needs a name and at least one Service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceInput {
+    pub name: String,
+    pub walk_minutes: u32,
+    pub services: Vec<Service>,
+    pub served_restriction_ids: Vec<String>,
+}
+
 /// Body of every error response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
@@ -64,6 +115,12 @@ pub enum ErrorCode {
     BadRequest,
     /// The server failed; retrying may help.
     Internal,
+    /// The member may not do this, for example change another member's Restrictions.
+    Forbidden,
+    /// The route names a record that does not exist.
+    NotFound,
+    /// The request clashes with existing data, for example a duplicate Restriction name.
+    Conflict,
     #[serde(other)]
     Unknown,
 }
@@ -81,6 +138,18 @@ pub fn fixture(name: &str) -> &'static str {
             include_str!("../fixtures/error_invalid_credentials.json")
         }
         "error_unauthorized.json" => include_str!("../fixtures/error_unauthorized.json"),
+        "error_forbidden.json" => include_str!("../fixtures/error_forbidden.json"),
+        "error_not_found.json" => include_str!("../fixtures/error_not_found.json"),
+        "error_conflict.json" => include_str!("../fixtures/error_conflict.json"),
+        "restrictions_response.json" => include_str!("../fixtures/restrictions_response.json"),
+        "create_restriction_request.json" => {
+            include_str!("../fixtures/create_restriction_request.json")
+        }
+        "restriction_response.json" => include_str!("../fixtures/restriction_response.json"),
+        "member_restrictions.json" => include_str!("../fixtures/member_restrictions.json"),
+        "place_input.json" => include_str!("../fixtures/place_input.json"),
+        "place_response.json" => include_str!("../fixtures/place_response.json"),
+        "places_response.json" => include_str!("../fixtures/places_response.json"),
         _ => panic!("no api fixture named {name}"),
     }
 }

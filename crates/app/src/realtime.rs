@@ -1,10 +1,13 @@
 //! Keeps a WebSocket to today's Lunch events open while a member is signed in. Each event
 //! goes to the window as a `lunch-event`; a started Lunch and a Result also go to an OS
-//! notification.
+//! notification. Each new connection emits `lunch-reconnected` so the window reloads
+//! today's Lunch and sees what changed while it was away. A connection that stops
+//! answering pings, or that lived through a sleep of the computer, is dropped and opened
+//! again.
 
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use luncher_api::LunchEvent;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -18,8 +21,16 @@ use crate::session::SharedSessionStore;
 
 /// Wait before the next connection attempt.
 const RETRY: Duration = Duration::from_secs(5);
-/// How often an open connection checks the session and the date.
+/// How often an open connection checks the session and the date, and pings the server
+/// when it heard nothing.
 const CHECK: Duration = Duration::from_secs(30);
+
+/// True when a connection should be dropped: nothing came from the server for
+/// `silent_for` (pongs count), or `wall_gap` of wall-clock time passed between two checks,
+/// which means the computer slept. Either is more than two checks.
+fn is_stale(silent_for: Duration, wall_gap: Duration) -> bool {
+    silent_for > 2 * CHECK || wall_gap > 2 * CHECK
+}
 
 /// The local calendar day, `YYYY-MM-DD`.
 pub fn today() -> String {
@@ -70,15 +81,27 @@ async fn listen_once(app: &AppHandle) {
             return;
         }
     };
+    let _ = app.emit("lunch-reconnected", &date);
+    let mut heard_at = Instant::now();
+    let mut checked_at = SystemTime::now();
     loop {
         let next = tokio::time::timeout(CHECK, socket.next()).await;
         let same_session =
             matches!(store.load(), Ok(Some(current)) if current.token == session.token);
-        if !same_session || today() != date {
+        let wall_gap = checked_at.elapsed().unwrap_or_default();
+        checked_at = SystemTime::now();
+        if !same_session || today() != date || is_stale(heard_at.elapsed(), wall_gap) {
             return;
         }
+        if matches!(next, Ok(Some(Ok(_)))) {
+            heard_at = Instant::now();
+        }
         match next {
-            Err(_) => {}
+            Err(_) => {
+                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    return;
+                }
+            }
             Ok(None | Some(Err(_))) => return,
             Ok(Some(Ok(Message::Text(text)))) => {
                 let Ok(event) = serde_json::from_str::<LunchEvent>(&text) else {
@@ -99,5 +122,28 @@ async fn listen_once(app: &AppHandle) {
             }
             Ok(Some(Ok(_))) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_connection_that_answered_recently_is_alive() {
+        assert!(!is_stale(SECOND, CHECK + SECOND));
+        assert!(!is_stale(2 * CHECK, CHECK));
+    }
+
+    #[test]
+    fn a_connection_silent_for_two_checks_is_stale() {
+        assert!(is_stale(2 * CHECK + SECOND, CHECK));
+    }
+
+    #[test]
+    fn a_wall_clock_jump_means_the_computer_slept_and_the_connection_is_stale() {
+        assert!(is_stale(SECOND, 2 * CHECK + SECOND));
     }
 }

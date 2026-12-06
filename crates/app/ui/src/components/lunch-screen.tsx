@@ -181,9 +181,22 @@ export function LunchScreen({ member, onSignedOut }: Props) {
           : current
       )
     })
+    // A new events connection may follow a sleep or a network drop: reload what changed.
+    const unlistenReconnected = listen("lunch-reconnected", () => {
+      load()
+        .then((loaded) => {
+          if (!active) return
+          setToday(loaded)
+          setError(null)
+        })
+        .catch((failure) => {
+          if (active) setError(errorMessage(failure))
+        })
+    })
     return () => {
       active = false
       unlisten.then((stop) => stop())
+      unlistenReconnected.then((stop) => stop())
     }
   }, [load])
 

@@ -56,14 +56,21 @@ impl FakeAccounts {
 }
 
 /// Stores passwords as `plain:<password>`.
-struct PlainHasher;
+/// Counts the `verify_nothing` calls it gets.
+#[derive(Clone, Default)]
+struct PlainHasher {
+    verify_nothing_calls: Rc<Cell<u32>>,
+}
 
 impl PasswordHasher for PlainHasher {
     fn verify(&self, password: &str, hash: &str) -> bool {
         hash.strip_prefix("plain:") == Some(password)
     }
 
-    fn verify_nothing(&self, _password: &str) {}
+    fn verify_nothing(&self, _password: &str) {
+        self.verify_nothing_calls
+            .set(self.verify_nothing_calls.get() + 1);
+    }
 }
 
 type App = Application<FakeClock, FixedId, FakeAccounts, PlainHasher>;
@@ -72,6 +79,7 @@ struct World {
     app: App,
     now: Rc<Cell<i64>>,
     accounts: FakeAccounts,
+    passwords: PlainHasher,
 }
 
 impl World {
@@ -82,14 +90,20 @@ impl World {
     fn with_key(millis: i64, session_key: Vec<u8>) -> Self {
         let now = Rc::new(Cell::new(millis));
         let accounts = FakeAccounts::default();
+        let passwords = PlainHasher::default();
         let app = Application::new(Ports {
             clock: FakeClock(now.clone()),
             ids: FixedId,
             accounts: accounts.clone(),
-            passwords: PlainHasher,
+            passwords: passwords.clone(),
             session_key,
         });
-        Self { app, now, accounts }
+        Self {
+            app,
+            now,
+            accounts,
+            passwords,
+        }
     }
 
     fn with_ada() -> Self {
@@ -431,4 +445,16 @@ fn sign_in_refuses_a_body_over_4_kib() {
     let response = world.sign_in(&padded(4097));
     assert_eq!(response.status, 400);
     assert_eq!(error_code(&response), ErrorCode::BadRequest);
+}
+
+#[test]
+fn sign_in_does_the_dummy_verify_only_for_an_unknown_email() {
+    let world = World::with_ada();
+    let calls = || world.passwords.verify_nothing_calls.get();
+
+    world.sign_in(r#"{"email":"ada@example.test","password":"wrong"}"#);
+    assert_eq!(calls(), 0);
+
+    world.sign_in(r#"{"email":"bob@example.test","password":"wrong"}"#);
+    assert_eq!(calls(), 1);
 }

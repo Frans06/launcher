@@ -1,6 +1,7 @@
 //! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
-//! tray icon. The window shows the sign-in screen until the member signs in, then whether
-//! the server is reachable. The session is kept in the OS keychain.
+//! tray icon. The window shows the sign-in screen until the member signs in, then the
+//! Places and My Restrictions screens and whether the server is reachable. The session is
+//! kept in the OS keychain.
 //!
 //! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
 //! address `http://127.0.0.1:8787`.
@@ -10,8 +11,11 @@
 mod api_client;
 #[cfg(test)]
 mod fakes;
+mod places;
 mod session;
 
+use luncher_api::{MemberRestrictions, Place, PlaceInput, Restriction};
+use places::CommandError;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -97,6 +101,78 @@ fn sign_out(store: State<'_, SharedSessionStore>) -> Result<SessionState, String
     session::sign_out(store.inner().as_ref())
 }
 
+#[tauri::command]
+async fn list_restrictions(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Vec<Restriction>, CommandError> {
+    places::list_restrictions(store.inner().as_ref(), client.inner().as_ref()).await
+}
+
+#[tauri::command]
+async fn add_restriction(
+    name: String,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Restriction, CommandError> {
+    places::add_restriction(store.inner().as_ref(), client.inner().as_ref(), name).await
+}
+
+#[tauri::command]
+async fn my_restrictions(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<MemberRestrictions, CommandError> {
+    places::my_restrictions(store.inner().as_ref(), client.inner().as_ref()).await
+}
+
+#[tauri::command]
+async fn set_my_restrictions(
+    restriction_ids: Vec<String>,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<MemberRestrictions, CommandError> {
+    places::set_my_restrictions(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        restriction_ids,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn list_places(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Vec<Place>, CommandError> {
+    places::list_places(store.inner().as_ref(), client.inner().as_ref()).await
+}
+
+#[tauri::command]
+async fn add_place(
+    input: PlaceInput,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Place, CommandError> {
+    places::add_place(store.inner().as_ref(), client.inner().as_ref(), input).await
+}
+
+#[tauri::command]
+async fn edit_place(
+    place_id: String,
+    input: PlaceInput,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Place, CommandError> {
+    places::edit_place(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        place_id,
+        input,
+    )
+    .await
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -120,7 +196,14 @@ fn main() {
             server_status,
             session_state,
             sign_in,
-            sign_out
+            sign_out,
+            list_restrictions,
+            add_restriction,
+            my_restrictions,
+            set_my_restrictions,
+            list_places,
+            add_place,
+            edit_place
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use luncher_api::{HealthResponse, Member, SignInRequest, SignInResponse};
 
-use crate::api_client::{ApiClient, ApiError, BoxFuture};
+use crate::api_client::{ApiClient, ApiError, BoxFuture, HttpMethod};
 use crate::session::{SessionStore, StoredSession};
 
 /// Answers every call with its configured result and records the calls it got.
@@ -12,6 +12,8 @@ pub struct FakeApiClient {
     pub health: Result<HealthResponse, String>,
     pub sign_in: Result<SignInResponse, ApiError>,
     pub me: Result<Member, ApiError>,
+    /// The answer to every [`ApiClient::send`].
+    pub send: Result<(u16, String), ApiError>,
     pub calls: Mutex<Vec<String>>,
 }
 
@@ -22,6 +24,7 @@ impl Default for FakeApiClient {
             health: Err("not configured in this test".to_owned()),
             sign_in: Err(unset()),
             me: Err(unset()),
+            send: Err(unset()),
             calls: Mutex::default(),
         }
     }
@@ -55,6 +58,19 @@ impl ApiClient for FakeApiClient {
     fn me(&self, token: String) -> BoxFuture<'_, Result<Member, ApiError>> {
         self.record(format!("me {token}"));
         Box::pin(async move { self.me.clone() })
+    }
+
+    fn send(
+        &self,
+        method: HttpMethod,
+        path: String,
+        token: String,
+        body: Option<String>,
+    ) -> BoxFuture<'_, Result<(u16, String), ApiError>> {
+        let body = body.unwrap_or_else(|| "-".to_owned());
+        let method = format!("{method:?}").to_uppercase();
+        self.record(format!("send {method} {path} {token} {body}"));
+        Box::pin(async move { self.send.clone() })
     }
 }
 

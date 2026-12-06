@@ -22,6 +22,25 @@ pub trait ApiClient {
 
     /// `GET /v1/me` with the session `token`.
     fn me(&self, token: String) -> BoxFuture<'_, Result<Member, ApiError>>;
+
+    /// Sends `method` to `path` (starting with `/`) with the session `token` and `body` as
+    /// JSON, and returns the status and body text. Only a request that got no answer is an
+    /// error, [`ApiError::Unreachable`]; read the answer with [`parse_response`].
+    fn send(
+        &self,
+        method: HttpMethod,
+        path: String,
+        token: String,
+        body: Option<String>,
+    ) -> BoxFuture<'_, Result<(u16, String), ApiError>>;
+}
+
+/// Methods [`ApiClient::send`] uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
 }
 
 /// How long the app waits for any server answer.
@@ -130,6 +149,35 @@ impl ApiClient for HttpApiClient {
                 .get(format!("{}/v1/me", self.base_url))
                 .bearer_auth(token);
             send(request).await
+        })
+    }
+
+    fn send(
+        &self,
+        method: HttpMethod,
+        path: String,
+        token: String,
+        body: Option<String>,
+    ) -> BoxFuture<'_, Result<(u16, String), ApiError>> {
+        Box::pin(async move {
+            let url = format!("{}{path}", self.base_url);
+            let mut request = match method {
+                HttpMethod::Get => self.http.get(url),
+                HttpMethod::Post => self.http.post(url),
+                HttpMethod::Put => self.http.put(url),
+            }
+            .bearer_auth(token)
+            .timeout(TIMEOUT);
+            if let Some(body) = body {
+                request = request
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body);
+            }
+            let unreachable = |error: reqwest::Error| ApiError::Unreachable(error.to_string());
+            let response = request.send().await.map_err(unreachable)?;
+            let status = response.status().as_u16();
+            let body = response.text().await.map_err(unreachable)?;
+            Ok((status, body))
         })
     }
 }

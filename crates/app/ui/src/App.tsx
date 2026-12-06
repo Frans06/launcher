@@ -1,5 +1,7 @@
 import { useState } from "react"
 
+import { PlacesScreen } from "@/components/places-screen"
+import { RestrictionsScreen } from "@/components/restrictions-screen"
 import { SignInForm } from "@/components/sign-in-form"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useServerStatus, type ServerStatus } from "@/hooks/use-server-status"
 import { useSession, type Member } from "@/hooks/use-session"
 
@@ -85,7 +88,7 @@ function MemberBar({
 }
 
 export function App() {
-  const { state, signIn, signOut } = useSession()
+  const { state, signIn, signOut, signedOut } = useSession()
 
   return (
     <div className="flex min-h-svh flex-col items-start gap-3 p-4">
@@ -93,7 +96,22 @@ export function App() {
       {state?.status === "signed_in" && (
         <>
           <MemberBar member={state.member} onSignOut={signOut} />
-          <ServerCard />
+          <Tabs defaultValue="places" className="w-full">
+            <TabsList>
+              <TabsTrigger value="places">Places</TabsTrigger>
+              <TabsTrigger value="restrictions">My Restrictions</TabsTrigger>
+              <TabsTrigger value="server">Server</TabsTrigger>
+            </TabsList>
+            <TabsContent value="places">
+              <PlacesScreen onSignedOut={signedOut} />
+            </TabsContent>
+            <TabsContent value="restrictions">
+              <RestrictionsScreen onSignedOut={signedOut} />
+            </TabsContent>
+            <TabsContent value="server">
+              <ServerCard />
+            </TabsContent>
+          </Tabs>
         </>
       )}
     </div>

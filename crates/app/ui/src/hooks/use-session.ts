@@ -10,8 +10,7 @@ export type Member = {
 
 /** Mirrors `SessionState` returned by the Rust session commands. */
 export type SessionState =
-  | { status: "signed_out" }
-  | { status: "signed_in"; member: Member }
+  { status: "signed_out" } | { status: "signed_in"; member: Member }
 
 export type Session = {
   /** `null` until the stored session has been checked. */
@@ -20,6 +19,8 @@ export type Session = {
   signIn: (email: string, password: string) => Promise<string | null>
   /** Resolves to an error message, or `null` once signed out. */
   signOut: () => Promise<string | null>
+  /** Shows the sign-in screen after a command found the session gone. */
+  signedOut: () => void
 }
 
 function message(error: unknown): string {
@@ -62,5 +63,7 @@ export function useSession(): Session {
     }
   }, [])
 
-  return { state, signIn, signOut }
+  const signedOut = useCallback(() => setState({ status: "signed_out" }), [])
+
+  return { state, signIn, signOut, signedOut }
 }

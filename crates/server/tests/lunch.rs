@@ -334,3 +334,23 @@ fn the_lunch_routes_answer_500_while_the_store_is_down() {
     }
     assert!(world.notifier.events.borrow().is_empty());
 }
+
+#[test]
+fn a_command_that_changes_nothing_sends_no_event() {
+    let world = World::with_ada_and_bob();
+    let token = world.ada_token();
+    started(&world, &token);
+    let joined = lunch_of(&command(&world, &token, fixture("command_join.json")));
+    let events_before = world.notifier.events.borrow().len();
+
+    let again = lunch_of(&command(&world, &token, fixture("command_join.json")));
+    let same_format = lunch_of(&command(
+        &world,
+        &token,
+        r#"{"type":"set_format","format":"eat_out"}"#,
+    ));
+
+    assert_eq!(again, joined);
+    assert_eq!(same_format, joined);
+    assert_eq!(world.notifier.events.borrow().len(), events_before);
+}

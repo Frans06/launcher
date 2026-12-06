@@ -227,6 +227,7 @@ test("starting a Lunch runs in its Durable Object and reaches a connected app", 
   const lunchUrl = `${baseUrl}/v1/lunches/${date}`;
 
   assert.deepEqual(await (await fetch(lunchUrl, { headers })).json(), { lunch: null });
+  assert.equal((await fetch(`${baseUrl}/v1/lunches/garbage/events`, { headers })).status, 400);
 
   const refused = new WebSocket(`${lunchUrl.replace("http", "ws")}/events`);
   await new Promise((resolveRefused, reject) => {

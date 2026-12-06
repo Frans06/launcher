@@ -61,6 +61,10 @@ where
         let starting = matches!(command, Command::StartLunch { .. });
         let now = self.ports.clock.now();
         let next = lunch::apply_command(current.as_ref(), command, now).map_err(refusal)?;
+        if current.as_ref() == Some(&next) {
+            let lunch = self.lunch_to_wire(&next).await?;
+            return Ok(json(200, &api::LunchResponse { lunch: Some(lunch) }));
+        }
         if current.is_none() {
             if !self
                 .ports

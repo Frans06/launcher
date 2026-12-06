@@ -642,6 +642,13 @@ fn lunch_date(path: &str) -> Option<&str> {
 #[event(fetch)]
 async fn fetch(req: worker::Request, env: Env, _ctx: Context) -> worker::Result<worker::Response> {
     if let Some(date) = lunch_date(&req.path()) {
+        if LunchDate::parse(date).is_none() {
+            return to_worker(crate::application::error(
+                400,
+                luncher_api::ErrorCode::BadRequest,
+                "the date must be a real day as YYYY-MM-DD",
+            ));
+        }
         let stub = env
             .durable_object("LUNCH")?
             .id_from_name(date)?
@@ -671,7 +678,7 @@ impl DurableObject for LunchRoom {
 
     async fn fetch(&self, req: worker::Request) -> worker::Result<worker::Response> {
         let app = application(&self.env, SocketNotifier(self.state.get_websockets()))?;
-        if req.path().ends_with("/events") {
+        if req.path().ends_with("/events") && req.path().matches('/').count() == 4 {
             let upgrade = req.headers().get("upgrade")?;
             if !upgrade.is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
                 return Ok(worker::Response::empty()?.with_status(426));

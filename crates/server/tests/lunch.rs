@@ -136,6 +136,7 @@ fn world_lunch_record() -> luncher_core::lunch::LunchRecord {
         status: luncher_core::lunch::LunchStatus::Open,
         attendees: vec![],
         votes: vec![],
+        result: None,
     }
 }
 

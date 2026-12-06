@@ -641,6 +641,7 @@ impl LunchStore for D1Lunches {
                 })
                 .collect(),
             votes,
+            result: None,
         })))
     }
 

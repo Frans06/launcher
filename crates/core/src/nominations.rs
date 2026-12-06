@@ -83,6 +83,17 @@ impl Nomination {
         self.status == NominationStatus::Open
     }
 
+    /// This Nomination after its Place won a Lunch. Only an open Nomination can win.
+    pub fn win(&self) -> Result<Self, NominationError> {
+        if !self.is_open() {
+            return Err(NominationError::NotOpen);
+        }
+        Ok(Self {
+            status: NominationStatus::Won,
+            ..self.clone()
+        })
+    }
+
     /// This Nomination withdrawn by the member `by`. Only the nominator can withdraw, and
     /// only while it is open.
     pub fn withdraw(&self, by: &str) -> Result<Self, NominationError> {

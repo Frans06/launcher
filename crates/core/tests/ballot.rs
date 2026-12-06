@@ -40,6 +40,7 @@ fn lunch(format: Format, attendees: &[(&str, Option<i64>)]) -> Lunch {
             .collect(),
 
         votes: Vec::new(),
+        result: None,
     })
 }
 

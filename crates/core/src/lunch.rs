@@ -88,6 +88,14 @@ impl Attendee {
     }
 }
 
+/// The outcome of a Lunch when voting closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LunchResult {
+    Winner(PlaceId),
+    /// Nobody voted, or no Candidate got an approval.
+    NoWinner,
+}
+
 /// An Attendee's approval Vote: the Places they would go to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vote {
@@ -126,6 +134,8 @@ pub struct LunchRecord {
     pub attendees: Vec<Attendee>,
     /// One per voter, in the order of their first Vote.
     pub votes: Vec<Vote>,
+    /// Set when voting closes.
+    pub result: Option<LunchResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +194,11 @@ impl Lunch {
         &self.record.votes
     }
 
+    /// `None` until voting closes.
+    pub fn result(&self) -> Option<&LunchResult> {
+        self.record.result.as_ref()
+    }
+
     pub fn vote_of(&self, member_id: &str) -> Option<&Vote> {
         self.record
             .votes
@@ -218,6 +233,10 @@ pub enum Command {
     CastVote {
         member_id: String,
         approved_place_ids: BTreeSet<PlaceId>,
+    },
+    /// Closes voting with `result`; every later command is refused.
+    CloseVoting {
+        result: LunchResult,
     },
 }
 
@@ -265,6 +284,7 @@ pub fn apply_command(
                 status: LunchStatus::Open,
                 attendees: Vec::new(),
                 votes: Vec::new(),
+                result: None,
             }));
         }
         (Some(_), Command::StartLunch { .. }) => return Err(DomainError::AlreadyStarted),
@@ -321,6 +341,10 @@ pub fn apply_command(
                 Some(earlier) => *earlier = vote,
                 None => record.votes.push(vote),
             }
+        }
+        Command::CloseVoting { result } => {
+            record.status = LunchStatus::Closed;
+            record.result = Some(result);
         }
     }
     Ok(Lunch::restore(record))

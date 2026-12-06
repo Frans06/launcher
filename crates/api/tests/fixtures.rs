@@ -121,12 +121,14 @@ fn lunch_fixtures_round_trip() {
     }
     round_trips::<LunchEvent>("event_lunch_started.json");
     round_trips::<LunchEvent>("event_lunch_changed.json");
+    round_trips::<LunchEvent>("event_result.json");
+    round_trips::<LunchEvent>("event_result_no_winner.json");
 }
 
 #[test]
 fn an_event_type_from_a_newer_server_is_unknown() {
     let event: LunchEvent =
-        serde_json::from_str(r#"{"type":"result","winner_place_id":"place-1"}"#).unwrap();
+        serde_json::from_str(r#"{"type":"lunch_cancelled","reason":"rain"}"#).unwrap();
     assert_eq!(event, LunchEvent::Unknown);
 }
 

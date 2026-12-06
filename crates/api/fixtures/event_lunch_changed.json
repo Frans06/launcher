@@ -4,10 +4,12 @@
     "date": "2026-12-05",
     "format": "order_in",
     "departure_time_ms": 1765010000000,
+    "voting_closes_at_ms": 1765009400000,
     "started_by_id": "member-1",
     "started_by_name": "Ada",
     "format_locked": false,
     "status": "open",
+    "winner": null,
     "attendees": [
       {
         "member_id": "member-1",

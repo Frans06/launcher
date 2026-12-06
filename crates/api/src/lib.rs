@@ -139,11 +139,16 @@ pub struct Lunch {
     pub format: Format,
     /// In milliseconds since the Unix epoch.
     pub departure_time_ms: i64,
+    /// When voting closes, in milliseconds since the Unix epoch.
+    pub voting_closes_at_ms: i64,
     pub started_by_id: String,
     pub started_by_name: String,
     /// True from the first Vote on; the Format can no longer change.
     pub format_locked: bool,
     pub status: LunchStatus,
+    /// The winning Place once voting closed; `null` while open, and when closed with no
+    /// winner.
+    pub winner: Option<Place>,
     /// In the order they joined.
     pub attendees: Vec<Attendee>,
 }
@@ -192,6 +197,10 @@ pub enum LunchEvent {
         lunch: Lunch,
     },
     LunchChanged {
+        lunch: Lunch,
+    },
+    /// Voting closed; `lunch.winner` is the winner, or `null` for no winner.
+    Result {
         lunch: Lunch,
     },
     #[serde(other)]
@@ -321,6 +330,8 @@ pub fn fixture(name: &str) -> &'static str {
             include_str!("../fixtures/command_clear_time_limit.json")
         }
         "command_cast_vote.json" => include_str!("../fixtures/command_cast_vote.json"),
+        "event_result.json" => include_str!("../fixtures/event_result.json"),
+        "event_result_no_winner.json" => include_str!("../fixtures/event_result_no_winner.json"),
         "event_lunch_started.json" => include_str!("../fixtures/event_lunch_started.json"),
         "event_lunch_changed.json" => include_str!("../fixtures/event_lunch_changed.json"),
         "ballot_response.json" => include_str!("../fixtures/ballot_response.json"),

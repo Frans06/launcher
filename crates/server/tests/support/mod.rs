@@ -224,6 +224,8 @@ pub struct FakeLunches {
     pub hidden_on_read: Rc<Cell<bool>>,
     pub visits: Rc<RefCell<Vec<Visit>>>,
     pub settings: Rc<Cell<Settings>>,
+    /// Shared with [`FakePlaces::nominations`] in a [`World`].
+    pub nominations: Rc<RefCell<Vec<Nomination>>>,
 }
 
 impl FakeLunches {
@@ -268,6 +270,23 @@ impl LunchStore for FakeLunches {
         }
         lunches.push(lunch.clone());
         Ok(true)
+    }
+
+    async fn record_result(
+        &self,
+        lunch: &Lunch,
+        won: &[NominationId],
+        visit: Option<&Visit>,
+    ) -> Result<(), StoreError> {
+        self.check()?;
+        self.update_lunch(lunch).await?;
+        for nomination in self.nominations.borrow_mut().iter_mut() {
+            if won.contains(nomination.id()) {
+                *nomination = nomination.win().expect("only open Nominations win");
+            }
+        }
+        self.visits.borrow_mut().extend(visit.cloned());
+        Ok(())
     }
 
     async fn update_lunch(&self, lunch: &Lunch) -> Result<(), StoreError> {
@@ -321,7 +340,10 @@ impl World {
         let accounts = FakeAccounts::default();
         let passwords = PlainHasher::default();
         let places = FakePlaces::default();
-        let lunches = FakeLunches::default();
+        let lunches = FakeLunches {
+            nominations: places.nominations.clone(),
+            ..FakeLunches::default()
+        };
         let notifier = RecordingNotifier::default();
         let app = Application::new(Ports {
             clock: FakeClock(now.clone()),

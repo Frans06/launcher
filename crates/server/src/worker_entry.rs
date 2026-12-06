@@ -4,7 +4,9 @@
 use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
 use luncher_core::ballot::{Settings, Visit};
-use luncher_core::lunch::{Attendee, Format, Lunch, LunchDate, LunchRecord, LunchStatus, Vote};
+use luncher_core::lunch::{
+    Attendee, Format, Lunch, LunchDate, LunchRecord, LunchResult, LunchStatus, Vote,
+};
 use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
@@ -417,6 +419,7 @@ struct LunchRow {
     started_by: String,
     format_locked: i64,
     status: String,
+    winner_place_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -503,7 +506,26 @@ impl D1Lunches {
         Ok(statements)
     }
 
-    fn lunch_values(lunch: &Lunch) -> [JsValue; 6] {
+    /// Statements that replace the stored Lunch of `lunch`'s date, with its Attendees and
+    /// Votes.
+    fn update_statements(
+        &self,
+        lunch: &Lunch,
+    ) -> Result<Vec<worker::D1PreparedStatement>, StoreError> {
+        let mut statements = vec![
+            self.0
+                .prepare(
+                    "UPDATE lunch SET format = ?2, departure_time = ?3, started_by = ?4, \
+                     format_locked = ?5, status = ?6, winner_place_id = ?7 WHERE date = ?1",
+                )
+                .bind(&Self::lunch_values(lunch))
+                .map_err(store_error)?,
+        ];
+        statements.extend(self.attendee_and_vote_statements(lunch)?);
+        Ok(statements)
+    }
+
+    fn lunch_values(lunch: &Lunch) -> [JsValue; 7] {
         [
             JsValue::from_str(lunch.date().as_str()),
             JsValue::from_str(format_name(lunch.format())),
@@ -511,6 +533,10 @@ impl D1Lunches {
             JsValue::from_str(lunch.started_by()),
             JsValue::from_f64(if lunch.format_locked() { 1.0 } else { 0.0 }),
             JsValue::from_str(status_name(lunch.status())),
+            match lunch.result() {
+                Some(LunchResult::Winner(place_id)) => JsValue::from_str(place_id.as_str()),
+                _ => JsValue::NULL,
+            },
         ]
     }
 }
@@ -568,7 +594,8 @@ impl LunchStore for D1Lunches {
         let row: Option<LunchRow> = self
             .0
             .prepare(
-                "SELECT date, format, departure_time, started_by, format_locked, status \
+                "SELECT date, format, departure_time, started_by, format_locked, status, \
+                 winner_place_id \
                  FROM lunch WHERE date = ?1",
             )
             .bind(&[key.clone()])
@@ -624,6 +651,13 @@ impl LunchStore for D1Lunches {
             "closed" => LunchStatus::Closed,
             _ => return Err(corrupt("Lunch")),
         };
+        let result = match status {
+            LunchStatus::Open => None,
+            LunchStatus::Closed => Some(match row.winner_place_id {
+                Some(place_id) => LunchResult::Winner(PlaceId::new(place_id)),
+                None => LunchResult::NoWinner,
+            }),
+        };
         Ok(Some(Lunch::restore(LunchRecord {
             date: LunchDate::parse(&row.date).ok_or_else(|| corrupt("Lunch"))?,
             format,
@@ -641,7 +675,7 @@ impl LunchStore for D1Lunches {
                 })
                 .collect(),
             votes,
-            result: None,
+            result,
         })))
     }
 
@@ -650,7 +684,8 @@ impl LunchStore for D1Lunches {
             .0
             .prepare(
                 "INSERT INTO lunch (date, format, departure_time, started_by, format_locked, \
-                 status) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (date) DO NOTHING \
+                 status, winner_place_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT (date) DO NOTHING \
                  RETURNING date AS restriction_id",
             )
             .bind(&Self::lunch_values(lunch))
@@ -669,16 +704,42 @@ impl LunchStore for D1Lunches {
     }
 
     async fn update_lunch(&self, lunch: &Lunch) -> Result<(), StoreError> {
-        let mut statements = vec![
-            self.0
-                .prepare(
-                    "UPDATE lunch SET format = ?2, departure_time = ?3, started_by = ?4, \
-                     format_locked = ?5, status = ?6 WHERE date = ?1",
-                )
-                .bind(&Self::lunch_values(lunch))
-                .map_err(store_error)?,
-        ];
-        statements.extend(self.attendee_and_vote_statements(lunch)?);
+        let statements = self.update_statements(lunch)?;
+        self.0.batch(statements).await.map_err(store_error)?;
+        Ok(())
+    }
+
+    async fn record_result(
+        &self,
+        lunch: &Lunch,
+        won: &[NominationId],
+        visit: Option<&Visit>,
+    ) -> Result<(), StoreError> {
+        let mut statements = self.update_statements(lunch)?;
+        for nomination_id in won {
+            statements.push(
+                self.0
+                    .prepare(
+                        "UPDATE nomination SET status = 'won' WHERE id = ?1 AND status = 'open'",
+                    )
+                    .bind(&[JsValue::from_str(nomination_id.as_str())])
+                    .map_err(store_error)?,
+            );
+        }
+        if let Some(visit) = visit {
+            statements.push(
+                self.0
+                    .prepare(
+                        "INSERT INTO visit (place_id, date) VALUES (?1, ?2) \
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .bind(&[
+                        JsValue::from_str(visit.place_id().as_str()),
+                        JsValue::from_str(visit.date().as_str()),
+                    ])
+                    .map_err(store_error)?,
+            );
+        }
         self.0.batch(statements).await.map_err(store_error)?;
         Ok(())
     }
@@ -770,6 +831,32 @@ pub struct LunchRoom {
     commands: futures_util::lock::Mutex<()>,
 }
 
+/// Durable Object storage key of the Lunch's date, for the alarm.
+const DATE_KEY: &str = "date";
+
+impl LunchRoom {
+    /// Sets the alarm to when voting on the Lunch of `date` closes, or clears it when the
+    /// day has no open Lunch.
+    async fn arm_alarm<N: Notifier>(
+        &self,
+        app: &WorkerApplication<N>,
+        date: &LunchDate,
+    ) -> worker::Result<()> {
+        let storage = self.state.storage();
+        let closes_at = app
+            .voting_closes_at(date)
+            .await
+            .map_err(|error| worker::Error::RustError(error.0))?;
+        match closes_at {
+            Some(closes_at) => {
+                let offset = closes_at.unix_millis() - js_sys::Date::now() as i64;
+                storage.set_alarm(offset.max(0)).await
+            }
+            None => storage.delete_alarm().await,
+        }
+    }
+}
+
 impl DurableObject for LunchRoom {
     fn new(state: State, env: Env) -> Self {
         Self {
@@ -801,7 +888,28 @@ impl DurableObject for LunchRoom {
             return worker::Response::from_websocket(pair.client);
         }
         let _one_at_a_time = self.commands.lock().await;
-        serve(&app, req).await
+        let date = lunch_date(&req.path()).and_then(LunchDate::parse);
+        let response = serve(&app, req).await?;
+        if let Some(date) = date {
+            self.state.storage().put(DATE_KEY, date.as_str()).await?;
+            self.arm_alarm(&app, &date).await?;
+        }
+        Ok(response)
+    }
+
+    /// Closes voting on this Lunch. A store failure fails the alarm, so the runtime retries
+    /// it.
+    async fn alarm(&self) -> worker::Result<worker::Response> {
+        let _one_at_a_time = self.commands.lock().await;
+        let Some(date) = self.state.storage().get::<String>(DATE_KEY).await? else {
+            return worker::Response::ok("no Lunch");
+        };
+        let date = LunchDate::parse(&date).ok_or("the stored date is not a day")?;
+        let app = application(&self.env, SocketNotifier(self.state.get_websockets()))?;
+        app.close_voting(&date)
+            .await
+            .map_err(|error| worker::Error::RustError(error.0))?;
+        worker::Response::ok("closed")
     }
 
     async fn websocket_message(

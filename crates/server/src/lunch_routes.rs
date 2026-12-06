@@ -8,8 +8,12 @@ use luncher_api::ErrorCode;
 use luncher_core::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 
+use luncher_core::ballot::Visit;
 use luncher_core::ballot::{self, Ballot, CandidateSource};
-use luncher_core::lunch::{self, Command, DomainError, Format, Lunch, LunchDate, LunchStatus};
+use luncher_core::lunch::{
+    self, Command, DomainError, Format, Lunch, LunchDate, LunchResult, LunchStatus,
+};
+use luncher_core::nominations::Nomination;
 use luncher_core::places::{PlaceId, RestrictionId};
 use luncher_core::voting;
 
@@ -17,6 +21,7 @@ use crate::application::{Application, Request, Response, error, json, parse_body
 use crate::places_routes::{bad_request, place_to_wire, store};
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
+    StoreError,
 };
 
 impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
@@ -73,36 +78,7 @@ where
             .await
             .map_err(store)?
             .ok_or_else(|| error(404, ErrorCode::NotFound, "Nobody started this Lunch yet."))?;
-        let mut restrictions: BTreeMap<String, BTreeSet<RestrictionId>> = BTreeMap::new();
-        for attendee in lunch.attendees() {
-            let chosen = self
-                .ports
-                .places
-                .member_restrictions(attendee.member_id())
-                .await
-                .map_err(store)?;
-            restrictions.insert(
-                attendee.member_id().to_owned(),
-                chosen.into_iter().collect(),
-            );
-        }
-        let places = self.ports.places.list_places().await.map_err(store)?;
-        let nominations = self
-            .ports
-            .places
-            .list_open_nominations()
-            .await
-            .map_err(store)?;
-        let visits = self.ports.lunches.list_visits().await.map_err(store)?;
-        let settings = self.ports.lunches.settings().await.map_err(store)?;
-        let full = ballot::build_ballot(
-            &lunch,
-            &restrictions,
-            &places,
-            &nominations,
-            &visits,
-            &settings,
-        );
+        let full = self.full_ballot(&lunch).await.map_err(store)?.ballot;
         let counts: BTreeMap<PlaceId, u32> =
             voting::approval_counts(&lunch, &full).into_iter().collect();
         let shown = match max_walk_minutes {
@@ -120,6 +96,92 @@ where
             })
             .unwrap_or_default();
         Ok(json(200, &response))
+    }
+
+    /// The Ballot of `lunch` as it stands, before any Walk time filter, with the open
+    /// Nominations and Visits it was built from.
+    async fn full_ballot(&self, lunch: &Lunch) -> Result<FullBallot, StoreError> {
+        let mut restrictions: BTreeMap<String, BTreeSet<RestrictionId>> = BTreeMap::new();
+        for attendee in lunch.attendees() {
+            let chosen = self
+                .ports
+                .places
+                .member_restrictions(attendee.member_id())
+                .await?;
+            restrictions.insert(
+                attendee.member_id().to_owned(),
+                chosen.into_iter().collect(),
+            );
+        }
+        let places = self.ports.places.list_places().await?;
+        let open_nominations = self.ports.places.list_open_nominations().await?;
+        let visits = self.ports.lunches.list_visits().await?;
+        let settings = self.ports.lunches.settings().await?;
+        let ballot = ballot::build_ballot(
+            lunch,
+            &restrictions,
+            &places,
+            &open_nominations,
+            &visits,
+            &settings,
+        );
+        Ok(FullBallot {
+            ballot,
+            open_nominations,
+            visits,
+        })
+    }
+
+    /// Closes voting on the Lunch of `date`: tallies its Ballot, stores the result, sets
+    /// the winner's open Nominations to won, records the Visit and sends a `Result` event.
+    /// Does nothing when the day has no Lunch or voting already closed. Production calls
+    /// this from the Lunch Durable Object's alarm.
+    pub async fn close_voting(&self, date: &LunchDate) -> Result<(), StoreError> {
+        let Some(lunch) = self.ports.lunches.find_lunch(date).await? else {
+            return Ok(());
+        };
+        if lunch.status() == LunchStatus::Closed {
+            return Ok(());
+        }
+        let full = self.full_ballot(&lunch).await?;
+        let result = voting::tally(&lunch, &full.ballot, &full.visits);
+        let won = voting::nominations_to_close(&result, &full.open_nominations);
+        let visit = match &result {
+            LunchResult::Winner(place_id) => Some(Visit::new(place_id.clone(), date.clone())),
+            LunchResult::NoWinner => None,
+        };
+        let command = Command::CloseVoting { result };
+        let closed = lunch::apply_command(Some(&lunch), command, self.ports.clock.now())
+            .expect("an open Lunch always closes");
+        self.ports
+            .lunches
+            .record_result(&closed, &won, visit.as_ref())
+            .await?;
+        let lunch = self.lunch_to_wire_or_store_error(&closed).await?;
+        self.ports
+            .notifier
+            .notify(&api::LunchEvent::Result { lunch })
+            .await;
+        Ok(())
+    }
+
+    /// When voting on the Lunch of `date` closes, or `None` when the day has no Lunch or
+    /// voting already closed. The Lunch Durable Object sets its alarm to this time.
+    pub async fn voting_closes_at(
+        &self,
+        date: &LunchDate,
+    ) -> Result<Option<Timestamp>, StoreError> {
+        let Some(lunch) = self.ports.lunches.find_lunch(date).await? else {
+            return Ok(None);
+        };
+        if lunch.status() == LunchStatus::Closed {
+            return Ok(None);
+        }
+        let settings = self.ports.lunches.settings().await?;
+        Ok(Some(voting::voting_closes_at(
+            lunch.departure_time(),
+            &settings,
+        )))
     }
 
     /// `ballot` on the wire, each Candidate with its count from `counts`. Leaves
@@ -218,7 +280,25 @@ where
 
     /// `lunch` with member names. An account that is gone shows its id as the name.
     async fn lunch_to_wire(&self, lunch: &Lunch) -> Result<api::Lunch, Response> {
-        let accounts = self.ports.accounts.list_accounts().await.map_err(store)?;
+        self.lunch_to_wire_or_store_error(lunch)
+            .await
+            .map_err(store)
+    }
+
+    async fn lunch_to_wire_or_store_error(&self, lunch: &Lunch) -> Result<api::Lunch, StoreError> {
+        let accounts = self.ports.accounts.list_accounts().await?;
+        let settings = self.ports.lunches.settings().await?;
+        let winner = match lunch.result() {
+            Some(LunchResult::Winner(place_id)) => self
+                .ports
+                .places
+                .list_places()
+                .await?
+                .iter()
+                .find(|place| place.id() == place_id)
+                .map(place_to_wire),
+            _ => None,
+        };
         let name = |member_id: &str| {
             accounts
                 .iter()
@@ -230,6 +310,8 @@ where
             date: lunch.date().as_str().to_owned(),
             format: format_to_wire(lunch.format()),
             departure_time_ms: lunch.departure_time().unix_millis(),
+            voting_closes_at_ms: voting::voting_closes_at(lunch.departure_time(), &settings)
+                .unix_millis(),
             started_by_id: lunch.started_by().to_owned(),
             started_by_name: name(lunch.started_by()),
             format_locked: lunch.format_locked(),
@@ -237,6 +319,7 @@ where
                 LunchStatus::Open => api::LunchStatus::Open,
                 LunchStatus::Closed => api::LunchStatus::Closed,
             },
+            winner,
             attendees: lunch
                 .attendees()
                 .iter()
@@ -330,4 +413,10 @@ pub(crate) fn format_to_wire(format: Format) -> api::Format {
         Format::EatOut => api::Format::EatOut,
         Format::OrderIn => api::Format::OrderIn,
     }
+}
+
+struct FullBallot {
+    ballot: Ballot,
+    open_nominations: Vec<Nomination>,
+    visits: Vec<Visit>,
 }

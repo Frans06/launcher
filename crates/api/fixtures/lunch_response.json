@@ -3,10 +3,12 @@
     "date": "2026-12-05",
     "format": "eat_out",
     "departure_time_ms": 1765010000000,
+    "voting_closes_at_ms": 1765009400000,
     "started_by_id": "member-1",
     "started_by_name": "Ada",
     "format_locked": false,
     "status": "open",
+    "winner": null,
     "attendees": [
       { "member_id": "member-1", "name": "Ada", "time_limit_ms": 1765016000000 },
       { "member_id": "member-2", "name": "Bob", "time_limit_ms": null }

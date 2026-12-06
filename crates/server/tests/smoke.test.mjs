@@ -330,3 +330,45 @@ test("concurrent Votes all count and a connected app hears of each", { timeout: 
   socket.close();
   assert.deepEqual(events.map((e) => e.type), sessions.map(() => "lunch_changed"));
 });
+
+test("the voting alarm closes the Lunch and sends the Result", { timeout: 600_000 }, async () => {
+  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+  const lunchUrl = `${baseUrl}/v1/lunches/2026-12-07`;
+  const post = (body) => fetch(`${lunchUrl}/commands`, { method: "POST", headers, body: JSON.stringify(body) });
+
+  const socket = new WebSocket(`${lunchUrl.replace("http", "ws")}/events`, { headers });
+  await new Promise((resolveOpen, reject) => {
+    socket.addEventListener("open", resolveOpen, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  const result = new Promise((resolveResult) =>
+    socket.addEventListener("message", (message) => {
+      const event = JSON.parse(message.data);
+      if (event.type === "result") resolveResult(event);
+    }),
+  );
+
+  // Voting closes 10 minutes before the Departure time: this alarm fires in about 3 s.
+  const departure = Date.now() + 10 * 60_000 + 3_000;
+  const started = await post({ type: "start_lunch", format: "eat_out", departure_time_ms: departure });
+  assert.equal(started.status, 200);
+  assert.equal((await started.json()).lunch.voting_closes_at_ms, departure - 10 * 60_000);
+  const [candidate] = (await (await fetch(`${lunchUrl}/ballot`, { headers })).json()).candidates;
+  assert.equal((await post({ type: "cast_vote", approved_place_ids: [candidate.place.id] })).status, 200);
+
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("no Result event")), 30_000));
+  const event = await Promise.race([result, timeout]);
+  socket.close();
+  assert.equal(event.lunch.status, "closed");
+  assert.equal(event.lunch.winner.id, candidate.place.id);
+
+  assert.equal((await post({ type: "cast_vote", approved_place_ids: [] })).status, 409);
+  const nominations = await (await fetch(`${baseUrl}/v1/nominations`, { headers })).json();
+  assert.ok(!nominations.some((n) => n.place_id === candidate.place.id), "the winner's Nomination closed");
+  const visits = JSON.parse(runWrangler([
+    "d1", "execute", "DB", "--local", "--persist-to", persistDir, "--json",
+    "--command", "SELECT place_id, date FROM visit",
+  ]))[0].results;
+  assert.deepEqual(visits, [{ place_id: candidate.place.id, date: "2026-12-07" }]);
+});

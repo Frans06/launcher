@@ -70,10 +70,12 @@ fn a_member_starts_todays_lunch_and_connected_apps_hear_of_it() {
             date: DATE.to_owned(),
             format: Format::EatOut,
             departure_time_ms: NOW_MS + 90 * MINUTE,
+            voting_closes_at_ms: NOW_MS + 80 * MINUTE,
             started_by_id: "member-1".to_owned(),
             started_by_name: "Ada".to_owned(),
             format_locked: false,
             status: LunchStatus::Open,
+            winner: None,
             attendees: vec![],
         }
     );

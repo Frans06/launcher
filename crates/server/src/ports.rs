@@ -134,6 +134,15 @@ pub trait LunchStore {
     /// Replaces the stored Lunch of the same date, which must exist.
     fn update_lunch(&self, lunch: &Lunch) -> impl Future<Output = Result<(), StoreError>>;
 
+    /// Stores `lunch` (closed, with its result), sets the Nominations `won` to won and adds
+    /// `visit`, all or nothing.
+    fn record_result(
+        &self,
+        lunch: &Lunch,
+        won: &[NominationId],
+        visit: Option<&Visit>,
+    ) -> impl Future<Output = Result<(), StoreError>>;
+
     /// Every Visit, in no particular order.
     fn list_visits(&self) -> impl Future<Output = Result<Vec<Visit>, StoreError>>;
 

@@ -1,0 +1,32 @@
+{
+  "type": "result",
+  "lunch": {
+    "date": "2026-12-05",
+    "format": "eat_out",
+    "departure_time_ms": 1765010000000,
+    "voting_closes_at_ms": 1765009400000,
+    "started_by_id": "member-1",
+    "started_by_name": "Ada",
+    "format_locked": true,
+    "status": "closed",
+    "winner": {
+      "id": "place-green-bowl",
+      "name": "Green Bowl",
+      "walk_minutes": 7,
+      "services": [
+        "dine_in",
+        "takeaway"
+      ],
+      "served_restriction_ids": [
+        "restriction-vegetarian"
+      ]
+    },
+    "attendees": [
+      {
+        "member_id": "member-1",
+        "name": "Ada",
+        "time_limit_ms": null
+      }
+    ]
+  }
+}

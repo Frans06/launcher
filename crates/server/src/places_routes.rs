@@ -356,7 +356,7 @@ fn member_restrictions_to_wire(
     api::MemberRestrictions { restriction_ids }
 }
 
-fn place_to_wire(place: &Place) -> api::Place {
+pub(crate) fn place_to_wire(place: &Place) -> api::Place {
     api::Place {
         id: place.id().as_str().to_owned(),
         name: place.name().to_owned(),

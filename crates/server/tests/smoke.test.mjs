@@ -269,3 +269,19 @@ test("starting a Lunch runs in its Durable Object and reaches a connected app", 
   ]);
   assert.deepEqual((await (await fetch(lunchUrl, { headers })).json()).lunch.attendees.length, 1);
 });
+
+test("the ballot lists eligible Nominations and filters by Walk time", { timeout: 600_000 }, async () => {
+  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+  const post = (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const input = { name: "Corner Bistro", walk_minutes: 12, services: ["dine_in"], served_restriction_ids: [] };
+  const place = await (await post("/v1/places", input)).json();
+  assert.equal((await post("/v1/nominations", { place_id: place.id })).status, 201);
+
+  const ballotUrl = `${baseUrl}/v1/lunches/2026-12-05/ballot`;
+  const ballot = await (await fetch(ballotUrl, { headers })).json();
+  assert.deepEqual(ballot.candidates.map((c) => [c.place.name, c.source]), [["Corner Bistro", "nomination"]]);
+  const near = await (await fetch(`${ballotUrl}?max_walk_minutes=10`, { headers })).json();
+  assert.deepEqual(near, { candidates: [] });
+  assert.equal((await fetch(`${baseUrl}/v1/lunches/2026-12-06/ballot`, { headers })).status, 404);
+});

@@ -6,10 +6,14 @@
 use luncher_api as api;
 use luncher_api::ErrorCode;
 use luncher_core::Timestamp;
+use std::collections::{BTreeMap, BTreeSet};
+
+use luncher_core::ballot::{self, Ballot, CandidateSource};
 use luncher_core::lunch::{self, Command, DomainError, Format, Lunch, LunchDate, LunchStatus};
+use luncher_core::places::RestrictionId;
 
 use crate::application::{Application, Request, Response, error, json, parse_body};
-use crate::places_routes::{bad_request, store};
+use crate::places_routes::{bad_request, place_to_wire, store};
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
 };
@@ -38,6 +42,89 @@ where
             (Some(date), Some(member)) => self.run_command(request, date, member).await,
         };
         result.unwrap_or_else(|response| response)
+    }
+
+    /// `GET /v1/lunches/{date}/ballot[?max_walk_minutes=N]`.
+    pub(crate) async fn ballot_route(&self, request: &Request, date: &str) -> Response {
+        self.ballot(request, date)
+            .await
+            .unwrap_or_else(|response| response)
+    }
+
+    async fn ballot(&self, request: &Request, date: &str) -> Result<Response, Response> {
+        let date = LunchDate::parse(date)
+            .ok_or_else(|| bad_request("the date must be a real day as YYYY-MM-DD"))?;
+        let max_walk_minutes = max_walk_minutes(request.query.as_deref())?;
+        let lunch = self
+            .ports
+            .lunches
+            .find_lunch(&date)
+            .await
+            .map_err(store)?
+            .ok_or_else(|| error(404, ErrorCode::NotFound, "Nobody started this Lunch yet."))?;
+        let mut restrictions: BTreeMap<String, BTreeSet<RestrictionId>> = BTreeMap::new();
+        for attendee in lunch.attendees() {
+            let chosen = self
+                .ports
+                .places
+                .member_restrictions(attendee.member_id())
+                .await
+                .map_err(store)?;
+            restrictions.insert(
+                attendee.member_id().to_owned(),
+                chosen.into_iter().collect(),
+            );
+        }
+        let places = self.ports.places.list_places().await.map_err(store)?;
+        let nominations = self
+            .ports
+            .places
+            .list_open_nominations()
+            .await
+            .map_err(store)?;
+        let visits = self.ports.lunches.list_visits().await.map_err(store)?;
+        let settings = self.ports.lunches.settings().await.map_err(store)?;
+        let full = ballot::build_ballot(
+            &lunch,
+            &restrictions,
+            &places,
+            &nominations,
+            &visits,
+            &settings,
+        );
+        let shown = match max_walk_minutes {
+            Some(max) => ballot::filter_by_walk_time(&full, max),
+            None => full,
+        };
+        Ok(json(200, &self.ballot_to_wire(&shown).await?))
+    }
+
+    async fn ballot_to_wire(&self, ballot: &Ballot) -> Result<api::BallotResponse, Response> {
+        let accounts = self.ports.accounts.list_accounts().await.map_err(store)?;
+        let candidates = ballot
+            .candidates()
+            .iter()
+            .map(|candidate| api::Candidate {
+                place: place_to_wire(candidate.place()),
+                source: match candidate.source() {
+                    CandidateSource::Nomination => api::CandidateSource::Nomination,
+                    CandidateSource::RecentWinner => api::CandidateSource::RecentWinner,
+                },
+                flagged_for: candidate
+                    .flagged_for()
+                    .iter()
+                    .map(|member_id| api::FlaggedAttendee {
+                        member_id: member_id.clone(),
+                        name: accounts
+                            .iter()
+                            .find(|account| &account.id == member_id)
+                            .map_or(member_id.as_str(), |account| account.name.as_str())
+                            .to_owned(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(api::BallotResponse { candidates })
     }
 
     async fn read_lunch(&self, date: &LunchDate) -> Result<Response, Response> {
@@ -128,6 +215,22 @@ where
                 .collect(),
         })
     }
+}
+
+/// The `max_walk_minutes` of `query`, `None` when absent, or a 400 when it is not a whole
+/// number of minutes.
+fn max_walk_minutes(query: Option<&str>) -> Result<Option<u32>, Response> {
+    let Some(value) = query
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .find_map(|pair| pair.strip_prefix("max_walk_minutes="))
+    else {
+        return Ok(None);
+    };
+    value
+        .parse()
+        .map(Some)
+        .map_err(|_| bad_request("max_walk_minutes must be a whole number of minutes"))
 }
 
 fn command_from_wire(command: api::LunchCommand, date: LunchDate, member: &Account) -> Command {

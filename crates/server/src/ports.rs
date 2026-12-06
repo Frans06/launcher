@@ -3,6 +3,7 @@
 
 use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
+use luncher_core::ballot::{Settings, Visit};
 use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
@@ -132,6 +133,12 @@ pub trait LunchStore {
 
     /// Replaces the stored Lunch of the same date, which must exist.
     fn update_lunch(&self, lunch: &Lunch) -> impl Future<Output = Result<(), StoreError>>;
+
+    /// Every Visit, in no particular order.
+    fn list_visits(&self) -> impl Future<Output = Result<Vec<Visit>, StoreError>>;
+
+    /// The team-wide Settings.
+    fn settings(&self) -> impl Future<Output = Result<Settings, StoreError>>;
 }
 
 /// Sends a realtime event to every app connected to the Lunch's day. Delivery is best

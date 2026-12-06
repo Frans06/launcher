@@ -25,6 +25,8 @@ pub struct Request {
     pub method: Method,
     /// URL path without query string, for example `/health`.
     pub path: String,
+    /// URL query string without the `?`, if present.
+    pub query: Option<String>,
     /// Value of the `Authorization` header, if present.
     pub authorization: Option<String>,
     /// Request body as text, if present.
@@ -120,6 +122,12 @@ where
             ["v1", "lunches", date] if request.method == Method::Get => {
                 match self.authenticate(request).await {
                     Ok(_) => self.lunch_route(request, date, None).await,
+                    Err(response) => response,
+                }
+            }
+            ["v1", "lunches", date, "ballot"] if request.method == Method::Get => {
+                match self.authenticate(request).await {
+                    Ok(_) => self.ballot_route(request, date).await,
                     Err(response) => response,
                 }
             }

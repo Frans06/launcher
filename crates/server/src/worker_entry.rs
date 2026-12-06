@@ -3,6 +3,7 @@
 
 use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
+use luncher_core::ballot::{Settings, Visit};
 use luncher_core::lunch::{Attendee, Format, Lunch, LunchDate, LunchRecord, LunchStatus};
 use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
@@ -484,7 +485,54 @@ impl D1Lunches {
     }
 }
 
+#[derive(Deserialize)]
+struct VisitRow {
+    place_id: String,
+    date: String,
+}
+
+#[derive(Deserialize)]
+struct SettingsRow {
+    recent_winners_count: u32,
+    voting_close_lead_minutes: u32,
+    eat_minutes: u32,
+}
+
 impl LunchStore for D1Lunches {
+    async fn list_visits(&self) -> Result<Vec<Visit>, StoreError> {
+        let rows: Vec<VisitRow> = self
+            .0
+            .prepare("SELECT place_id, date FROM visit")
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        rows.into_iter()
+            .map(|row| {
+                let date = LunchDate::parse(&row.date).ok_or_else(|| corrupt("Visit"))?;
+                Ok(Visit::new(PlaceId::new(row.place_id), date))
+            })
+            .collect()
+    }
+
+    async fn settings(&self) -> Result<Settings, StoreError> {
+        let row: Option<SettingsRow> = self
+            .0
+            .prepare(
+                "SELECT recent_winners_count, voting_close_lead_minutes, eat_minutes \
+                 FROM settings WHERE id = 1",
+            )
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        Ok(row.map_or_else(Settings::default, |row| Settings {
+            recent_winners_count: row.recent_winners_count as usize,
+            voting_close_lead_minutes: row.voting_close_lead_minutes,
+            eat_minutes: row.eat_minutes,
+        }))
+    }
+
     async fn find_lunch(&self, date: &LunchDate) -> Result<Option<Lunch>, StoreError> {
         let key = JsValue::from_str(date.as_str());
         let row: Option<LunchRow> = self
@@ -627,6 +675,7 @@ async fn serve<N: Notifier>(
     let request = Request {
         method: method(req.method()),
         path: req.path(),
+        query: req.url()?.query().map(str::to_owned),
         authorization: req.headers().get("authorization")?,
         body: (!body.is_empty()).then_some(body),
     };
@@ -686,6 +735,7 @@ impl DurableObject for LunchRoom {
             let request = Request {
                 method: Method::Get,
                 path: req.path(),
+                query: None,
                 authorization: req.headers().get("authorization")?,
                 body: None,
             };

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use luncher_api::LunchEvent;
 use luncher_api::{ErrorBody, ErrorCode, SignInResponse, fixture};
 use luncher_core::Timestamp;
+use luncher_core::ballot::{Settings, Visit};
 use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
@@ -221,6 +222,8 @@ pub struct FakeLunches {
     pub failing: Rc<Cell<bool>>,
     /// Makes `find_lunch` answer `None`, as if another writer stored the Lunch after the read.
     pub hidden_on_read: Rc<Cell<bool>>,
+    pub visits: Rc<RefCell<Vec<Visit>>>,
+    pub settings: Rc<Cell<Settings>>,
 }
 
 impl FakeLunches {
@@ -234,6 +237,16 @@ impl FakeLunches {
 }
 
 impl LunchStore for FakeLunches {
+    async fn list_visits(&self) -> Result<Vec<Visit>, StoreError> {
+        self.check()?;
+        Ok(self.visits.borrow().clone())
+    }
+
+    async fn settings(&self) -> Result<Settings, StoreError> {
+        self.check()?;
+        Ok(self.settings.get())
+    }
+
     async fn find_lunch(&self, date: &LunchDate) -> Result<Option<Lunch>, StoreError> {
         self.check()?;
         if self.hidden_on_read.get() {
@@ -345,6 +358,7 @@ impl World {
         self.send(Request {
             method: Method::Post,
             path: "/v1/sign-in".to_owned(),
+            query: None,
             authorization: None,
             body: Some(body.to_owned()),
         })
@@ -354,6 +368,7 @@ impl World {
         self.send(Request {
             method: Method::Get,
             path: "/v1/me".to_owned(),
+            query: None,
             authorization: authorization.map(str::to_owned),
             body: None,
         })
@@ -389,10 +404,16 @@ impl World {
     }
 
     /// `method path` with `Authorization: Bearer token` and an optional JSON body.
+    /// `path` may end in `?query`.
     pub fn call(&self, method: Method, path: &str, token: &str, body: Option<&str>) -> Response {
+        let (path, query) = match path.split_once('?') {
+            Some((path, query)) => (path, Some(query.to_owned())),
+            None => (path, None),
+        };
         self.send(Request {
             method,
             path: path.to_owned(),
+            query,
             authorization: Some(format!("Bearer {token}")),
             body: body.map(str::to_owned),
         })
@@ -419,6 +440,7 @@ pub fn request(method: Method, path: &str) -> Request {
     Request {
         method,
         path: path.to_owned(),
+        query: None,
         authorization: None,
         body: None,
     }

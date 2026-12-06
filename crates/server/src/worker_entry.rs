@@ -7,7 +7,9 @@ use worker::js_sys::{self, Function, Reflect};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::{Context, D1Database, Date, Env, Headers, console_error, event};
 
-use crate::application::{Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response};
+use crate::application::{
+    Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response, is_valid_session_key,
+};
 use crate::password::Argon2Hasher;
 use crate::ports::{Account, AccountStore, Clock, IdGen, StoreError};
 
@@ -98,7 +100,7 @@ fn session_key(env: &Env) -> Vec<u8> {
         .secret("SESSION_SECRET")
         .map(|secret| secret.to_string())
         .unwrap_or_default();
-    if secret.len() < MIN_SESSION_KEY_LEN {
+    if !is_valid_session_key(secret.as_bytes()) {
         console_error!("SESSION_SECRET must be set and at least {MIN_SESSION_KEY_LEN} bytes");
     }
     secret.into_bytes()

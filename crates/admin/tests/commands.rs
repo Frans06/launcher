@@ -1,27 +1,19 @@
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use luncher_admin::{Command, Database, Entropy, Invocation, Row, Target, execute, parse};
 use luncher_server::password::Argon2Hasher;
 use luncher_server::ports::PasswordHasher;
 use rusqlite::Connection;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ValueRef;
 use serde_json::{Value, json};
 
-fn wall_clock_ms() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    i64::try_from(since.as_millis()).unwrap()
-}
+/// The time the fake database reports for `'now'`: 2026-12-05 12:00:00.123 UTC.
+const DB_NOW_MS: i64 = 1_796_472_000_123;
 
-/// Asserts `row`'s `password_changed_at` is the database clock during the command, which
-/// in tests is this machine's clock between `before` and `after`.
-fn assert_changed_between(row: &Row, before: i64, after: i64) {
-    let changed = row["password_changed_at"].as_i64().unwrap();
-    assert!(
-        (before..=after).contains(&changed),
-        "{before} <= {changed} <= {after}"
-    );
+fn assert_changed_at_db_now(row: &Row) {
+    assert_eq!(row["password_changed_at"], json!(DB_NOW_MS));
 }
 
 /// Stands in for `wrangler d1 execute`: an in-memory SQLite with the server's migrations.
@@ -30,6 +22,18 @@ struct Sqlite(Connection);
 impl Sqlite {
     fn migrated() -> Self {
         let connection = Connection::open_in_memory().unwrap();
+        // `julianday('now')` reports DB_NOW_MS, so stamps from the database clock are exact.
+        let julian_now = DB_NOW_MS as f64 / 86_400_000.0 + 2_440_587.5;
+        connection
+            .create_scalar_function("julianday", 1, FunctionFlags::SQLITE_UTF8, move |ctx| {
+                assert_eq!(
+                    ctx.get::<String>(0)?,
+                    "now",
+                    "only julianday('now') is faked"
+                );
+                Ok(julian_now)
+            })
+            .unwrap();
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../server/migrations");
         let mut migrations: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
@@ -113,21 +117,19 @@ fn text<'a>(row: &'a Row, column: &str) -> &'a str {
 #[test]
 fn create_adds_an_account_whose_printed_password_verifies() {
     let db = Sqlite::migrated();
-    let before = wall_clock_ms();
     let output = run(
         &db,
         &CountingEntropy::default(),
         create("Ada", "ada@example.test"),
     )
     .unwrap();
-    let after = wall_clock_ms();
 
     let members = db.members();
     assert_eq!(members.len(), 1);
     let ada = &members[0];
     assert_eq!(text(ada, "name"), "Ada");
     assert_eq!(text(ada, "email"), "ada@example.test");
-    assert_changed_between(ada, before, after);
+    assert_changed_at_db_now(ada);
     let id = text(ada, "id");
     let groups: Vec<usize> = id.split('-').map(str::len).collect();
     assert_eq!(groups, [8, 4, 4, 4, 12], "{id}");
@@ -253,15 +255,13 @@ fn reset_password_replaces_the_password_and_records_when() {
     let reset = Command::ResetPassword {
         email: "Ada@example.test".to_owned(),
     };
-    let before = wall_clock_ms();
     let output = run(&db, &entropy, reset).unwrap();
-    let after = wall_clock_ms();
 
     let ada = &db.members()[0];
     let hash = text(ada, "password_hash");
     assert!(Argon2Hasher.verify(&printed_password(&output), hash));
     assert!(!Argon2Hasher.verify(&printed_password(&created), hash));
-    assert_changed_between(ada, before, after);
+    assert_changed_at_db_now(ada);
 }
 
 #[test]

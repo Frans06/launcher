@@ -30,4 +30,5 @@ fn the_dummy_hash_parses_with_the_current_parameters() {
     assert!(parsed.salt.is_some(), "no salt in {DUMMY_HASH}");
     assert!(parsed.hash.is_some(), "no hash output in {DUMMY_HASH}");
     assert!(!Argon2Hasher.verify("", DUMMY_HASH));
+    Argon2Hasher.verify_nothing("any password");
 }

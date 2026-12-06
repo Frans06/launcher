@@ -2,6 +2,7 @@
 //! Cloudflare-backed ports.
 
 use luncher_core::Timestamp;
+use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
 use worker::js_sys::{self, Function, Reflect};
 use worker::wasm_bindgen::{JsCast, JsValue};
@@ -11,7 +12,8 @@ use crate::application::{
     Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response, is_valid_session_key,
 };
 use crate::password::Argon2Hasher;
-use crate::ports::{Account, AccountStore, Clock, IdGen, StoreError};
+use crate::places_routes::{service_from_wire, service_to_wire};
+use crate::ports::{Account, AccountStore, Clock, IdGen, PlaceStore, StoreError};
 
 /// Reads the time from the JavaScript `Date`.
 struct WorkerClock;
@@ -89,8 +91,188 @@ impl AccountStore for D1Accounts {
 
 fn store_error(error: worker::Error) -> StoreError {
     let error = StoreError(error.to_string());
-    console_error!("account store: {}", error.0);
+    console_error!("store: {}", error.0);
     error
+}
+
+/// Reads and writes the D1 `restriction`, `member_restriction` and `place` tables.
+struct D1Places(D1Database);
+
+#[derive(Deserialize)]
+struct RestrictionRow {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RestrictionIdRow {
+    restriction_id: String,
+}
+
+#[derive(Deserialize)]
+struct PlaceRow {
+    id: String,
+    name: String,
+    walk_minutes: u32,
+    services: String,
+    served_restriction_ids: String,
+}
+
+const SELECT_PLACE: &str =
+    "SELECT id, name, walk_minutes, services, served_restriction_ids FROM place";
+
+fn corrupt(what: &str) -> StoreError {
+    let error = StoreError(format!("a stored {what} breaks its rules"));
+    console_error!("store: {}", error.0);
+    error
+}
+
+fn restriction_from_row(row: RestrictionRow) -> Result<Restriction, StoreError> {
+    Restriction::new(RestrictionId::new(row.id), &row.name).map_err(|_| corrupt("Restriction"))
+}
+
+fn place_from_row(row: PlaceRow) -> Result<Place, StoreError> {
+    let services: Vec<luncher_api::Service> =
+        serde_json::from_str(&row.services).map_err(|_| corrupt("Place"))?;
+    let served: Vec<String> =
+        serde_json::from_str(&row.served_restriction_ids).map_err(|_| corrupt("Place"))?;
+    Place::new(
+        PlaceId::new(row.id),
+        &row.name,
+        row.walk_minutes,
+        services.into_iter().map(service_from_wire).collect(),
+        served.into_iter().map(RestrictionId::new).collect(),
+    )
+    .map_err(|_| corrupt("Place"))
+}
+
+impl PlaceStore for D1Places {
+    async fn list_restrictions(&self) -> Result<Vec<Restriction>, StoreError> {
+        let rows: Vec<RestrictionRow> = self
+            .0
+            .prepare("SELECT id, name FROM restriction")
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        rows.into_iter().map(restriction_from_row).collect()
+    }
+
+    async fn add_restriction(&self, restriction: &Restriction) -> Result<bool, StoreError> {
+        let inserted: Option<RestrictionIdRow> = self
+            .0
+            .prepare(
+                "INSERT INTO restriction (id, name) VALUES (?1, ?2) \
+                 ON CONFLICT (name) DO NOTHING RETURNING id AS restriction_id",
+            )
+            .bind(&[
+                JsValue::from_str(restriction.id().as_str()),
+                JsValue::from_str(restriction.name()),
+            ])
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        Ok(inserted.is_some())
+    }
+
+    async fn member_restrictions(&self, member_id: &str) -> Result<Vec<RestrictionId>, StoreError> {
+        let rows: Vec<RestrictionIdRow> = self
+            .0
+            .prepare("SELECT restriction_id FROM member_restriction WHERE member_id = ?1")
+            .bind(&[JsValue::from_str(member_id)])
+            .map_err(store_error)?
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| RestrictionId::new(row.restriction_id))
+            .collect())
+    }
+
+    async fn set_member_restrictions(
+        &self,
+        member_id: &str,
+        restriction_ids: &[RestrictionId],
+    ) -> Result<(), StoreError> {
+        let member = JsValue::from_str(member_id);
+        let mut statements = vec![
+            self.0
+                .prepare("DELETE FROM member_restriction WHERE member_id = ?1")
+                .bind(&[member.clone()])
+                .map_err(store_error)?,
+        ];
+        for id in restriction_ids {
+            statements.push(
+                self.0
+                    .prepare(
+                        "INSERT INTO member_restriction (member_id, restriction_id) VALUES (?1, ?2)",
+                    )
+                    .bind(&[member.clone(), JsValue::from_str(id.as_str())])
+                    .map_err(store_error)?,
+            );
+        }
+        self.0.batch(statements).await.map_err(store_error)?;
+        Ok(())
+    }
+
+    async fn list_places(&self) -> Result<Vec<Place>, StoreError> {
+        let rows: Vec<PlaceRow> = self
+            .0
+            .prepare(SELECT_PLACE)
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        rows.into_iter().map(place_from_row).collect()
+    }
+
+    async fn find_place(&self, id: &PlaceId) -> Result<Option<Place>, StoreError> {
+        let row: Option<PlaceRow> = self
+            .0
+            .prepare(format!("{SELECT_PLACE} WHERE id = ?1"))
+            .bind(&[JsValue::from_str(id.as_str())])
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        row.map(place_from_row).transpose()
+    }
+
+    async fn save_place(&self, place: &Place) -> Result<(), StoreError> {
+        let services: Vec<luncher_api::Service> = place
+            .services()
+            .iter()
+            .copied()
+            .map(service_to_wire)
+            .collect();
+        let served: Vec<&str> = place.served().iter().map(RestrictionId::as_str).collect();
+        self.0
+            .prepare(
+                "INSERT INTO place (id, name, walk_minutes, services, served_restriction_ids) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, \
+                 walk_minutes = excluded.walk_minutes, services = excluded.services, \
+                 served_restriction_ids = excluded.served_restriction_ids",
+            )
+            .bind(&[
+                JsValue::from_str(place.id().as_str()),
+                JsValue::from_str(place.name()),
+                JsValue::from_f64(f64::from(place.walk_minutes())),
+                JsValue::from_str(&serde_json::to_string(&services).expect("services serialize")),
+                JsValue::from_str(&serde_json::to_string(&served).expect("ids serialize")),
+            ])
+            .map_err(store_error)?
+            .run()
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
 }
 
 /// `SESSION_SECRET` as bytes. Unset or shorter than [`MIN_SESSION_KEY_LEN`] is logged; the
@@ -118,6 +300,7 @@ async fn fetch(
         ids: WorkerIdGen,
         accounts: D1Accounts(env.d1("DB")?),
         passwords: Argon2Hasher,
+        places: D1Places(env.d1("DB")?),
         session_key,
     });
     let body = req.text().await?;
@@ -134,6 +317,7 @@ fn method(method: worker::Method) -> Method {
     match method {
         worker::Method::Get => Method::Get,
         worker::Method::Post => Method::Post,
+        worker::Method::Put => Method::Put,
         _ => Method::Other,
     }
 }

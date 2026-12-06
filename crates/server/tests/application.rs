@@ -1,176 +1,11 @@
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+mod support;
 
 use luncher_api::{
     ErrorBody, ErrorCode, HealthResponse, HealthStatus, Member, SignInResponse, fixture,
 };
 use luncher_core::Timestamp;
-use luncher_server::application::{Application, Method, Ports, Request, Response};
-use luncher_server::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher, StoreError};
-
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-const NOW_MS: i64 = 1_765_000_000_123;
-/// Matches `crates/api/fixtures/sign_in_request.json`.
-const ADA_PASSWORD: &str = "correct horse battery staple";
-
-#[derive(Clone)]
-struct FakeClock(Rc<Cell<i64>>);
-
-impl Clock for FakeClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::from_unix_millis(self.0.get())
-    }
-}
-
-struct FixedId;
-
-impl IdGen for FixedId {
-    fn new_id(&self) -> String {
-        "id-1".to_owned()
-    }
-}
-
-#[derive(Clone, Default)]
-struct FakeAccounts {
-    accounts: Rc<RefCell<Vec<Account>>>,
-    failing: Rc<Cell<bool>>,
-}
-
-impl AccountStore for FakeAccounts {
-    async fn find_by_email(&self, email: &str) -> Result<Option<Account>, StoreError> {
-        self.find(|account| account.email == email)
-    }
-
-    async fn find_by_id(&self, id: &str) -> Result<Option<Account>, StoreError> {
-        self.find(|account| account.id == id)
-    }
-}
-
-impl FakeAccounts {
-    fn find(&self, matches: impl Fn(&Account) -> bool) -> Result<Option<Account>, StoreError> {
-        if self.failing.get() {
-            return Err(StoreError("store down".to_owned()));
-        }
-        Ok(self.accounts.borrow().iter().find(|a| matches(a)).cloned())
-    }
-}
-
-/// Stores passwords as `plain:<password>`.
-/// Counts the `verify_nothing` calls it gets.
-#[derive(Clone, Default)]
-struct PlainHasher {
-    verify_nothing_calls: Rc<Cell<u32>>,
-}
-
-impl PasswordHasher for PlainHasher {
-    fn verify(&self, password: &str, hash: &str) -> bool {
-        hash.strip_prefix("plain:") == Some(password)
-    }
-
-    fn verify_nothing(&self, _password: &str) {
-        self.verify_nothing_calls
-            .set(self.verify_nothing_calls.get() + 1);
-    }
-}
-
-type App = Application<FakeClock, FixedId, FakeAccounts, PlainHasher>;
-
-struct World {
-    app: App,
-    now: Rc<Cell<i64>>,
-    accounts: FakeAccounts,
-    passwords: PlainHasher,
-}
-
-impl World {
-    fn at(millis: i64) -> Self {
-        Self::with_key(millis, b"a test session key, 32 bytes or more".to_vec())
-    }
-
-    fn with_key(millis: i64, session_key: Vec<u8>) -> Self {
-        let now = Rc::new(Cell::new(millis));
-        let accounts = FakeAccounts::default();
-        let passwords = PlainHasher::default();
-        let app = Application::new(Ports {
-            clock: FakeClock(now.clone()),
-            ids: FixedId,
-            accounts: accounts.clone(),
-            passwords: passwords.clone(),
-            session_key,
-        });
-        Self {
-            app,
-            now,
-            accounts,
-            passwords,
-        }
-    }
-
-    fn with_ada() -> Self {
-        let world = Self::at(NOW_MS);
-        world.accounts.accounts.borrow_mut().push(ada());
-        world
-    }
-
-    fn send(&self, request: Request) -> Response {
-        pollster::block_on(self.app.handle(&request))
-    }
-
-    fn sign_in(&self, body: &str) -> Response {
-        self.send(Request {
-            method: Method::Post,
-            path: "/v1/sign-in".to_owned(),
-            authorization: None,
-            body: Some(body.to_owned()),
-        })
-    }
-
-    fn me(&self, authorization: Option<&str>) -> Response {
-        self.send(Request {
-            method: Method::Get,
-            path: "/v1/me".to_owned(),
-            authorization: authorization.map(str::to_owned),
-            body: None,
-        })
-    }
-
-    fn me_with_token(&self, token: &str) -> Response {
-        self.me(Some(&format!("Bearer {token}")))
-    }
-
-    fn sign_in_as_ada(&self) -> SignInResponse {
-        let response = self.sign_in(fixture("sign_in_request.json"));
-        assert_eq!(response.status, 200, "sign-in failed: {:?}", response.body);
-        parse(&response)
-    }
-}
-
-fn ada() -> Account {
-    Account {
-        id: "member-1".to_owned(),
-        name: "Ada".to_owned(),
-        email: "ada@example.test".to_owned(),
-        password_hash: format!("plain:{ADA_PASSWORD}"),
-        password_changed_at: Timestamp::from_unix_millis(NOW_MS - 30 * DAY_MS),
-    }
-}
-
-fn request(method: Method, path: &str) -> Request {
-    Request {
-        method,
-        path: path.to_owned(),
-        authorization: None,
-        body: None,
-    }
-}
-
-fn parse_fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
-    serde_json::from_str(fixture(name)).unwrap()
-}
-
-fn parse<T: serde::de::DeserializeOwned>(response: &Response) -> T {
-    serde_json::from_str(response.body.as_deref().expect("body")).unwrap()
-}
+use luncher_server::application::Method;
+use support::*;
 
 #[test]
 fn health_answers_ok_with_the_injected_clock_time() {
@@ -211,10 +46,6 @@ fn sign_in_with_correct_credentials_returns_a_90_day_session() {
     assert_eq!(body.member, parse_fixture::<Member>("me_response.json"));
     assert_eq!(body.expires_at_ms, NOW_MS + 90 * DAY_MS);
     assert!(!body.token.is_empty());
-}
-
-fn error_code(response: &Response) -> ErrorCode {
-    parse::<ErrorBody>(response).code
 }
 
 #[test]
@@ -277,14 +108,6 @@ fn sign_in_while_the_store_is_down_is_an_internal_error() {
 
     assert_eq!(response.status, 500);
     assert_eq!(error_code(&response), ErrorCode::Internal);
-}
-
-fn assert_unauthorized(response: &Response) {
-    assert_eq!(response.status, 401);
-    assert_eq!(
-        parse::<ErrorBody>(response),
-        parse_fixture("error_unauthorized.json")
-    );
 }
 
 #[test]

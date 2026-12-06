@@ -4,7 +4,9 @@ use luncher_api::{
     ErrorBody, ErrorCode, HealthResponse, HealthStatus, Member, SignInRequest, SignInResponse,
 };
 
-use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher, normalize_email};
+use crate::ports::{
+    Account, AccountStore, Clock, IdGen, PasswordHasher, PlaceStore, normalize_email,
+};
 use crate::session;
 
 /// HTTP method of a [`Request`]. Methods the application does not route are `Other`.
@@ -12,6 +14,7 @@ use crate::session;
 pub enum Method {
     Get,
     Post,
+    Put,
     Other,
 }
 
@@ -44,12 +47,16 @@ pub fn is_valid_session_key(key: &[u8]) -> bool {
 /// Largest sign-in body the application reads, in bytes.
 pub const MAX_SIGN_IN_BODY_LEN: usize = 4096;
 
+/// Largest body any other route reads, in bytes.
+pub const MAX_BODY_LEN: usize = 64 * 1024;
+
 /// Everything [`Application`] depends on.
-pub struct Ports<C, I, A, P> {
+pub struct Ports<C, I, A, P, S> {
     pub clock: C,
     pub ids: I,
     pub accounts: A,
     pub passwords: P,
+    pub places: S,
     /// HMAC key that signs session tokens. Changing it signs every member out. A key shorter
     /// than [`MIN_SESSION_KEY_LEN`] bytes, empty included, makes sign-in and every protected
     /// route answer 500; `/health` still answers.
@@ -57,27 +64,51 @@ pub struct Ports<C, I, A, P> {
 }
 
 /// Routes requests. Generic over its ports so tests can inject fakes.
-pub struct Application<C, I, A, P> {
-    ports: Ports<C, I, A, P>,
+pub struct Application<C, I, A, P, S> {
+    pub(crate) ports: Ports<C, I, A, P, S>,
 }
 
-impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A, P> {
-    pub fn new(ports: Ports<C, I, A, P>) -> Self {
+impl<C, I, A, P, S> Application<C, I, A, P, S>
+where
+    C: Clock,
+    I: IdGen,
+    A: AccountStore,
+    P: PasswordHasher,
+    S: PlaceStore,
+{
+    pub fn new(ports: Ports<C, I, A, P, S>) -> Self {
         Self { ports }
     }
 
+    /// Answers `request`. An unknown path, or a known path with a method it does not take,
+    /// answers 404 with no body; protected paths check the token first.
     pub async fn handle(&self, request: &Request) -> Response {
-        match (request.method, request.path.as_str()) {
-            (Method::Get, "/health") => self.health(),
-            (Method::Post, "/v1/sign-in") => self.sign_in(request).await,
-            (Method::Get, "/v1/me") => match self.authenticate(request).await {
+        let Some(path) = request.path.strip_prefix('/') else {
+            return not_found_empty();
+        };
+        let segments: Vec<&str> = path.split('/').collect();
+        if segments.iter().any(|segment| segment.is_empty()) {
+            return not_found_empty();
+        }
+        match segments.as_slice() {
+            ["health"] if request.method == Method::Get => self.health(),
+            ["v1", "sign-in"] if request.method == Method::Post => self.sign_in(request).await,
+            ["v1", "me"] if request.method == Method::Get => match self.authenticate(request).await
+            {
                 Ok(account) => json(200, &member(account)),
                 Err(response) => response,
             },
-            _ => Response {
-                status: 404,
-                body: None,
-            },
+            ["v1", "restrictions"]
+            | ["v1", "places"]
+            | ["v1", "places", _]
+            | ["v1", "members", _, "restrictions"] => {
+                let account = match self.authenticate(request).await {
+                    Ok(account) => account,
+                    Err(response) => return response,
+                };
+                self.places_route(request, &segments, &account).await
+            }
+            _ => not_found_empty(),
         }
     }
 
@@ -124,7 +155,7 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
     /// The account behind the request's `Authorization: Bearer <token>`, or the 401 or 500
     /// response to send instead. A token is refused once it expires, once its account is
     /// removed, or once the account's password changed after the token was issued.
-    async fn authenticate(&self, request: &Request) -> Result<Account, Response> {
+    pub(crate) async fn authenticate(&self, request: &Request) -> Result<Account, Response> {
         let key = self.session_key().ok_or_else(not_configured)?;
         let now = self.ports.clock.now().unix_millis();
         let claims = request
@@ -168,6 +199,30 @@ fn member(account: Account) -> Member {
     }
 }
 
+/// The JSON body of `request` as `T`, or a 400 response when it is missing, over
+/// [`MAX_BODY_LEN`] bytes or not a `T`.
+pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(request: &Request) -> Result<T, Response> {
+    request
+        .body
+        .as_deref()
+        .filter(|body| body.len() <= MAX_BODY_LEN)
+        .and_then(|body| serde_json::from_str(body).ok())
+        .ok_or_else(|| {
+            error(
+                400,
+                ErrorCode::BadRequest,
+                "the body is not valid for this route",
+            )
+        })
+}
+
+pub(crate) fn not_found_empty() -> Response {
+    Response {
+        status: 404,
+        body: None,
+    }
+}
+
 fn invalid_credentials() -> Response {
     error(
         401,
@@ -184,11 +239,11 @@ fn not_configured() -> Response {
     error(500, ErrorCode::Internal, "the server is not configured")
 }
 
-fn internal_error() -> Response {
+pub(crate) fn internal_error() -> Response {
     error(500, ErrorCode::Internal, "the server could not answer")
 }
 
-fn error(status: u16, code: ErrorCode, message: &str) -> Response {
+pub(crate) fn error(status: u16, code: ErrorCode, message: &str) -> Response {
     json(
         status,
         &ErrorBody {
@@ -198,7 +253,7 @@ fn error(status: u16, code: ErrorCode, message: &str) -> Response {
     )
 }
 
-fn json(status: u16, body: &impl serde::Serialize) -> Response {
+pub(crate) fn json(status: u16, body: &impl serde::Serialize) -> Response {
     let body = serde_json::to_string(body).expect("wire types always serialize");
     Response {
         status,

@@ -2,6 +2,7 @@
 //! implementations; tests pass in-memory fakes.
 
 use luncher_core::Timestamp;
+use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 
 /// Source of the current time.
 pub trait Clock {
@@ -55,4 +56,38 @@ pub trait PasswordHasher {
     /// Does the work of one [`verify`](Self::verify) and discards the result, so a sign-in
     /// for an unknown email takes as long as one with a wrong password.
     fn verify_nothing(&self, password: &str);
+}
+
+/// The shared Restriction list, each member's own Restrictions, and the Places.
+pub trait PlaceStore {
+    /// Every Restriction on the shared list, in no particular order.
+    fn list_restrictions(&self) -> impl Future<Output = Result<Vec<Restriction>, StoreError>>;
+
+    /// Adds `restriction`. `Ok(false)` when a Restriction with the same name, ignoring
+    /// case, already exists; nothing is added then.
+    fn add_restriction(
+        &self,
+        restriction: &Restriction,
+    ) -> impl Future<Output = Result<bool, StoreError>>;
+
+    /// The Restrictions the member chose, in no particular order. Empty when none.
+    fn member_restrictions(
+        &self,
+        member_id: &str,
+    ) -> impl Future<Output = Result<Vec<RestrictionId>, StoreError>>;
+
+    /// Replaces the member's Restrictions with `restriction_ids`.
+    fn set_member_restrictions(
+        &self,
+        member_id: &str,
+        restriction_ids: &[RestrictionId],
+    ) -> impl Future<Output = Result<(), StoreError>>;
+
+    /// Every Place, in no particular order.
+    fn list_places(&self) -> impl Future<Output = Result<Vec<Place>, StoreError>>;
+
+    fn find_place(&self, id: &PlaceId) -> impl Future<Output = Result<Option<Place>, StoreError>>;
+
+    /// Stores `place`, replacing any Place with the same id.
+    fn save_place(&self, place: &Place) -> impl Future<Output = Result<(), StoreError>>;
 }

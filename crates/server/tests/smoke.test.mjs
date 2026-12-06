@@ -158,3 +158,37 @@ test("a removed account can no longer use its session", { timeout: 600_000 }, as
   assert.equal(me.status, 401);
   assert.equal((await me.json()).code, "unauthorized");
 });
+
+test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => {
+  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const call = (method, path, body) =>
+    fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+
+  const halal = await call("POST", "/v1/restrictions", { name: "Halal" });
+  assert.equal(halal.status, 201);
+  const restriction = await halal.json();
+  const duplicate = await call("POST", "/v1/restrictions", { name: " HALAL " });
+  assert.equal(duplicate.status, 409);
+  assert.deepEqual(await (await call("GET", "/v1/restrictions")).json(), [restriction]);
+
+  const mine = `/v1/members/${session.member.id}/restrictions`;
+  const ids = { restriction_ids: [restriction.id] };
+  assert.deepEqual(await (await call("PUT", mine, ids)).json(), ids);
+  assert.deepEqual(await (await call("PUT", mine, ids)).json(), ids);
+  assert.deepEqual(await (await call("GET", mine)).json(), ids);
+
+  const input = { name: "Green Bowl", walk_minutes: 7, services: ["dine_in", "takeaway"], served_restriction_ids: [restriction.id] };
+  const created = await call("POST", "/v1/places", input);
+  assert.equal(created.status, 201);
+  const place = await created.json();
+  assert.deepEqual(place, { id: place.id, ...input });
+
+  const edit = { ...input, walk_minutes: 4, services: ["delivery"], served_restriction_ids: [] };
+  const edited = await call("PUT", `/v1/places/${place.id}`, edit);
+  assert.equal(edited.status, 200);
+  assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...edit }]);
+});

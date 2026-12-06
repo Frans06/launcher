@@ -3,6 +3,7 @@
 
 pub mod application;
 pub mod password;
+mod places_routes;
 pub mod ports;
 pub mod session;
 

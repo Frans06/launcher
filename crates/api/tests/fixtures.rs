@@ -115,6 +115,7 @@ fn lunch_fixtures_round_trip() {
         "command_join.json",
         "command_set_time_limit.json",
         "command_clear_time_limit.json",
+        "command_cast_vote.json",
     ] {
         round_trips::<LunchCommand>(name);
     }

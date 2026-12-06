@@ -175,6 +175,12 @@ pub enum LunchCommand {
         /// `null` clears the Time limit.
         time_limit_ms: Option<i64>,
     },
+    /// Replaces the member's earlier Vote with every Place they approve. A first Vote makes
+    /// the member an Attendee and locks the Format. Approvals of a Place that is not a
+    /// Candidate are kept but not counted.
+    CastVote {
+        approved_place_ids: Vec<String>,
+    },
 }
 
 /// A realtime message on the WebSocket `GET /v1/lunches/{date}/events`. Ignore an
@@ -216,6 +222,8 @@ pub struct Candidate {
     /// Empty when the Candidate gets every Attendee back in time. A flagged Candidate stays
     /// votable.
     pub flagged_for: Vec<FlaggedAttendee>,
+    /// How many Votes approve this Candidate.
+    pub approvals: u32,
 }
 
 /// Body of `GET /v1/lunches/{date}/ballot`, optionally `?max_walk_minutes=N` to hide
@@ -224,6 +232,10 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BallotResponse {
     pub candidates: Vec<Candidate>,
+    /// The signed-in member's stored Vote, including Places the Walk time filter hides or
+    /// that are no longer Candidates; empty before they vote. To change one approval, send
+    /// this list with that Place added or removed.
+    pub my_approved_place_ids: Vec<String>,
 }
 
 /// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
@@ -308,6 +320,7 @@ pub fn fixture(name: &str) -> &'static str {
         "command_clear_time_limit.json" => {
             include_str!("../fixtures/command_clear_time_limit.json")
         }
+        "command_cast_vote.json" => include_str!("../fixtures/command_cast_vote.json"),
         "event_lunch_started.json" => include_str!("../fixtures/event_lunch_started.json"),
         "event_lunch_changed.json" => include_str!("../fixtures/event_lunch_changed.json"),
         "ballot_response.json" => include_str!("../fixtures/ballot_response.json"),

@@ -4,7 +4,7 @@
 use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
 use luncher_core::ballot::{Settings, Visit};
-use luncher_core::lunch::{Attendee, Format, Lunch, LunchDate, LunchRecord, LunchStatus};
+use luncher_core::lunch::{Attendee, Format, Lunch, LunchDate, LunchRecord, LunchStatus, Vote};
 use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
@@ -420,6 +420,12 @@ struct LunchRow {
 }
 
 #[derive(Deserialize)]
+struct VoteRow {
+    member_id: String,
+    approved_place_ids: String,
+}
+
+#[derive(Deserialize)]
 struct AttendanceRow {
     member_id: String,
     time_limit: Option<i64>,
@@ -440,7 +446,7 @@ fn status_name(status: LunchStatus) -> &'static str {
 }
 
 impl D1Lunches {
-    fn attendance_statements(
+    fn attendee_and_vote_statements(
         &self,
         lunch: &Lunch,
     ) -> Result<Vec<worker::D1PreparedStatement>, StoreError> {
@@ -466,6 +472,30 @@ impl D1Lunches {
                         JsValue::from_str(attendee.member_id()),
                         JsValue::from_f64(position as f64),
                         time_limit,
+                    ])
+                    .map_err(store_error)?,
+            );
+        }
+        statements.push(
+            self.0
+                .prepare("DELETE FROM vote WHERE lunch_date = ?1")
+                .bind(&[date.clone()])
+                .map_err(store_error)?,
+        );
+        for (position, vote) in lunch.votes().iter().enumerate() {
+            let approved: Vec<&str> = vote.approved().iter().map(PlaceId::as_str).collect();
+            let approved = serde_json::to_string(&approved).expect("strings always serialize");
+            statements.push(
+                self.0
+                    .prepare(
+                        "INSERT INTO vote (lunch_date, member_id, position, approved_place_ids) \
+                         VALUES (?1, ?2, ?3, ?4)",
+                    )
+                    .bind(&[
+                        date.clone(),
+                        JsValue::from_str(vote.member_id()),
+                        JsValue::from_f64(position as f64),
+                        JsValue::from_str(&approved),
                     ])
                     .map_err(store_error)?,
             );
@@ -555,6 +585,19 @@ impl LunchStore for D1Lunches {
                 "SELECT member_id, time_limit FROM attendance \
                  WHERE lunch_date = ?1 ORDER BY position",
             )
+            .bind(&[key.clone()])
+            .map_err(store_error)?
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        let vote_rows: Vec<VoteRow> = self
+            .0
+            .prepare(
+                "SELECT member_id, approved_place_ids FROM vote \
+                 WHERE lunch_date = ?1 ORDER BY position",
+            )
             .bind(&[key])
             .map_err(store_error)?
             .all()
@@ -562,6 +605,15 @@ impl LunchStore for D1Lunches {
             .map_err(store_error)?
             .results()
             .map_err(store_error)?;
+        let mut votes = Vec::with_capacity(vote_rows.len());
+        for row in vote_rows {
+            let approved: Vec<String> =
+                serde_json::from_str(&row.approved_place_ids).map_err(|_| corrupt("Vote"))?;
+            votes.push(Vote::new(
+                row.member_id,
+                approved.into_iter().map(PlaceId::new).collect(),
+            ));
+        }
         let format = match row.format.as_str() {
             "eat_out" => Format::EatOut,
             "order_in" => Format::OrderIn,
@@ -588,7 +640,7 @@ impl LunchStore for D1Lunches {
                     )
                 })
                 .collect(),
-            votes: Vec::new(),
+            votes,
         })))
     }
 
@@ -609,7 +661,7 @@ impl LunchStore for D1Lunches {
             return Ok(false);
         }
         self.0
-            .batch(self.attendance_statements(lunch)?)
+            .batch(self.attendee_and_vote_statements(lunch)?)
             .await
             .map_err(store_error)?;
         Ok(true)
@@ -625,7 +677,7 @@ impl LunchStore for D1Lunches {
                 .bind(&Self::lunch_values(lunch))
                 .map_err(store_error)?,
         ];
-        statements.extend(self.attendance_statements(lunch)?);
+        statements.extend(self.attendee_and_vote_statements(lunch)?);
         self.0.batch(statements).await.map_err(store_error)?;
         Ok(())
     }

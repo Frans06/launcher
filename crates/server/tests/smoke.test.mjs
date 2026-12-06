@@ -285,6 +285,48 @@ test("the ballot lists eligible Nominations and filters by Walk time", { timeout
   const ballot = await (await fetch(ballotUrl, { headers })).json();
   assert.deepEqual(ballot.candidates.map((c) => [c.place.name, c.source]), [["Corner Bistro", "nomination"]]);
   const near = await (await fetch(`${ballotUrl}?max_walk_minutes=10`, { headers })).json();
-  assert.deepEqual(near, { candidates: [] });
+  assert.deepEqual(near, { candidates: [], my_approved_place_ids: [] });
   assert.equal((await fetch(`${baseUrl}/v1/lunches/2026-12-06/ballot`, { headers })).status, 404);
+});
+
+test("concurrent Votes all count and a connected app hears of each", { timeout: 600_000 }, async () => {
+  const others = ["Bob", "Cy", "Di", "Ed", "Flo", "Gus", "Hal"].map((name) => {
+    const created = runAdmin(["create", "--name", name, "--email", `${name.toLowerCase()}@example.test`]);
+    return { email: `${name.toLowerCase()}@example.test`, password: created.match(/^Password: (\S+)$/m)[1] };
+  });
+  const sessions = [await (await signIn("ada@example.test", adaPassword)).json()];
+  for (const { email, password } of others) sessions.push(await (await signIn(email, password)).json());
+  const headersOf = (session) => ({ authorization: `Bearer ${session.token}`, "content-type": "application/json" });
+  const lunchUrl = `${baseUrl}/v1/lunches/2026-12-05`;
+  const ballotOf = async (session) => (await fetch(`${lunchUrl}/ballot`, { headers: headersOf(session) })).json();
+  const [candidate] = (await ballotOf(sessions[0])).candidates;
+
+  const socket = new WebSocket(`${lunchUrl.replace("http", "ws")}/events`, { headers: headersOf(sessions[0]) });
+  await new Promise((resolveOpen, reject) => {
+    socket.addEventListener("open", resolveOpen, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  const events = [];
+  socket.addEventListener("message", (message) => events.push(JSON.parse(message.data)));
+
+  const vote = (session) =>
+    fetch(`${lunchUrl}/commands`, {
+      method: "POST",
+      headers: headersOf(session),
+      body: JSON.stringify({ type: "cast_vote", approved_place_ids: [candidate.place.id] }),
+    });
+  const answers = await Promise.all(sessions.map(vote));
+  assert.deepEqual(answers.map((answer) => answer.status), sessions.map(() => 200));
+
+  const seenByLast = await ballotOf(sessions.at(-1));
+  assert.equal(seenByLast.candidates[0].approvals, sessions.length);
+  assert.deepEqual(seenByLast.my_approved_place_ids, [candidate.place.id]);
+  const lunch = (await (await fetch(lunchUrl, { headers: headersOf(sessions[0]) })).json()).lunch;
+  assert.equal(lunch.format_locked, true);
+  assert.equal(lunch.attendees.length, sessions.length);
+
+  const deadline = Date.now() + 10_000;
+  while (events.length < sessions.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  socket.close();
+  assert.deepEqual(events.map((e) => e.type), sessions.map(() => "lunch_changed"));
 });

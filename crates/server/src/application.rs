@@ -127,7 +127,7 @@ where
             }
             ["v1", "lunches", date, "ballot"] if request.method == Method::Get => {
                 match self.authenticate(request).await {
-                    Ok(_) => self.ballot_route(request, date).await,
+                    Ok(account) => self.ballot_route(request, date, &account).await,
                     Err(response) => response,
                 }
             }

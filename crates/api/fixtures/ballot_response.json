@@ -9,7 +9,8 @@
         "served_restriction_ids": ["restriction-vegetarian"]
       },
       "source": "nomination",
-      "flagged_for": []
+      "flagged_for": [],
+      "approvals": 2
     },
     {
       "place": {
@@ -20,7 +21,9 @@
         "served_restriction_ids": ["restriction-vegetarian"]
       },
       "source": "recent_winner",
-      "flagged_for": [{ "member_id": "member-2", "name": "Bob" }]
+      "flagged_for": [{ "member_id": "member-2", "name": "Bob" }],
+      "approvals": 0
     }
-  ]
+  ],
+  "my_approved_place_ids": ["place-green-bowl"]
 }

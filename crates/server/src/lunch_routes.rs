@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use luncher_core::ballot::{self, Ballot, CandidateSource};
 use luncher_core::lunch::{self, Command, DomainError, Format, Lunch, LunchDate, LunchStatus};
-use luncher_core::places::RestrictionId;
+use luncher_core::places::{PlaceId, RestrictionId};
+use luncher_core::voting;
 
 use crate::application::{Application, Request, Response, error, json, parse_body};
 use crate::places_routes::{bad_request, place_to_wire, store};
@@ -44,14 +45,24 @@ where
         result.unwrap_or_else(|response| response)
     }
 
-    /// `GET /v1/lunches/{date}/ballot[?max_walk_minutes=N]`.
-    pub(crate) async fn ballot_route(&self, request: &Request, date: &str) -> Response {
-        self.ballot(request, date)
+    /// `GET /v1/lunches/{date}/ballot[?max_walk_minutes=N]` asked by `member`.
+    pub(crate) async fn ballot_route(
+        &self,
+        request: &Request,
+        date: &str,
+        member: &Account,
+    ) -> Response {
+        self.ballot(request, date, member)
             .await
             .unwrap_or_else(|response| response)
     }
 
-    async fn ballot(&self, request: &Request, date: &str) -> Result<Response, Response> {
+    async fn ballot(
+        &self,
+        request: &Request,
+        date: &str,
+        member: &Account,
+    ) -> Result<Response, Response> {
         let date = LunchDate::parse(date)
             .ok_or_else(|| bad_request("the date must be a real day as YYYY-MM-DD"))?;
         let max_walk_minutes = max_walk_minutes(request.query.as_deref())?;
@@ -92,14 +103,32 @@ where
             &visits,
             &settings,
         );
+        let counts: BTreeMap<PlaceId, u32> =
+            voting::approval_counts(&lunch, &full).into_iter().collect();
         let shown = match max_walk_minutes {
             Some(max) => ballot::filter_by_walk_time(&full, max),
             None => full,
         };
-        Ok(json(200, &self.ballot_to_wire(&shown).await?))
+        let mut response = self.ballot_to_wire(&shown, &counts).await?;
+        response.my_approved_place_ids = lunch
+            .vote_of(&member.id)
+            .map(|vote| {
+                vote.approved()
+                    .iter()
+                    .map(|id| id.as_str().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(json(200, &response))
     }
 
-    async fn ballot_to_wire(&self, ballot: &Ballot) -> Result<api::BallotResponse, Response> {
+    /// `ballot` on the wire, each Candidate with its count from `counts`. Leaves
+    /// `my_approved_place_ids` empty.
+    async fn ballot_to_wire(
+        &self,
+        ballot: &Ballot,
+        counts: &BTreeMap<PlaceId, u32>,
+    ) -> Result<api::BallotResponse, Response> {
         let accounts = self.ports.accounts.list_accounts().await.map_err(store)?;
         let candidates = ballot
             .candidates()
@@ -122,9 +151,13 @@ where
                             .to_owned(),
                     })
                     .collect(),
+                approvals: counts.get(candidate.place().id()).copied().unwrap_or(0),
             })
             .collect();
-        Ok(api::BallotResponse { candidates })
+        Ok(api::BallotResponse {
+            candidates,
+            my_approved_place_ids: Vec::new(),
+        })
     }
 
     async fn read_lunch(&self, date: &LunchDate) -> Result<Response, Response> {
@@ -253,6 +286,10 @@ fn command_from_wire(command: api::LunchCommand, date: LunchDate, member: &Accou
         api::LunchCommand::SetTimeLimit { time_limit_ms } => Command::SetTimeLimit {
             member_id: member.id.clone(),
             time_limit: time_limit_ms.map(Timestamp::from_unix_millis),
+        },
+        api::LunchCommand::CastVote { approved_place_ids } => Command::CastVote {
+            member_id: member.id.clone(),
+            approved_place_ids: approved_place_ids.into_iter().map(PlaceId::new).collect(),
         },
     }
 }

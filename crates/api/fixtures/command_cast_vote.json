@@ -1,0 +1,4 @@
+{
+  "type": "cast_vote",
+  "approved_place_ids": ["place-green-bowl", "place-far-diner"]
+}

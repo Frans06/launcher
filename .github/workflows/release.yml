@@ -1,0 +1,169 @@
+name: Release
+
+# Builds the desktop installers on macOS, Windows and Linux. A `v*` tag also creates a
+# draft GitHub release with the installers and notes that say which builds are signed.
+# macOS signing and notarization run when the APPLE_* secrets exist; Windows signing runs
+# when WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD exist.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installers:
+    name: installers (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            os: macos-latest
+            bundles: app,dmg
+            target: universal-apple-darwin
+          - platform: windows
+            os: windows-latest
+            bundles: nsis,msi
+            target: x86_64-pc-windows-msvc
+          - platform: linux
+            os: ubuntu-22.04
+            bundles: deb,appimage
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_ID != '' }}
+      HAS_WINDOWS_SIGNING: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Tauri system libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          if [ "${{ matrix.platform }}" = macos ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+      - name: Build the frontend
+        working-directory: crates/app/ui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Use the Apple signing secrets
+        if: env.HAS_APPLE_SIGNING == 'true' && matrix.platform == 'macos'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            echo "::add-mask::${!name}"
+            {
+              echo "$name<<APPLE_EOF"
+              echo "${!name}"
+              echo "APPLE_EOF"
+            } >> "$GITHUB_ENV"
+          done
+          echo "SIGNING=signed and notarized" >> "$GITHUB_ENV"
+
+      - name: Import the Windows signing certificate
+        if: env.HAS_WINDOWS_SIGNING == 'true' && matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          $config = @{ bundle = @{ windows = @{
+            certificateThumbprint = $cert.Thumbprint
+            digestAlgorithm = "sha256"
+            timestampUrl = "http://timestamp.digicert.com"
+          } } } | ConvertTo-Json -Depth 4
+          $configPath = Join-Path $env:RUNNER_TEMP "windows-signing.json"
+          Set-Content -Path $configPath -Value $config
+          "TAURI_SIGNING_CONFIG=--config $configPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SIGNING=signed" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build the installers
+        working-directory: crates/app
+        env:
+          # The server the installed app talks to; set the repository variable before a release.
+          LUNCHER_SERVER_URL: ${{ vars.LUNCHER_SERVER_URL }}
+        run: |
+          if [ -z "$LUNCHER_SERVER_URL" ]; then
+            echo "::warning::LUNCHER_SERVER_URL is not set; the app defaults to http://127.0.0.1:8787"
+            unset LUNCHER_SERVER_URL
+          fi
+          npx tauri build --features custom-protocol --bundles ${{ matrix.bundles }} \
+            --target ${{ matrix.target }} ${TAURI_SIGNING_CONFIG:-}
+
+      - name: Collect the installers
+        run: |
+          mkdir -p dist
+          bundle="target/${{ matrix.target }}/release/bundle"
+          find "$bundle" -maxdepth 2 -type f \
+            \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.deb' -o -name '*.AppImage' \) \
+            -exec cp {} dist/ \;
+          echo "- ${{ matrix.platform }}: ${SIGNING:-unsigned}" > "dist/signing-${{ matrix.platform }}.txt"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: installers
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Write the release notes
+        run: |
+          {
+            echo "Luncher ${GITHUB_REF_NAME} desktop installers."
+            echo
+            echo "## Signing"
+            echo
+            cat artifacts/signing-*.txt
+            echo
+            if grep -q unsigned artifacts/signing-*.txt; then
+              echo "Unsigned builds show an OS warning on first launch. See docs/qa/manual-checklist.md for how to open them."
+            fi
+          } > notes.md
+          rm artifacts/signing-*.txt
+          cat notes.md
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --draft --title "Luncher $GITHUB_REF_NAME" --notes-file notes.md

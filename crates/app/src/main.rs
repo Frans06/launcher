@@ -3,8 +3,9 @@
 //! today's Lunch, Places, Nominations and My Restrictions screens and whether the server is reachable. The session is
 //! kept in the OS keychain.
 //!
-//! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
-//! address `http://127.0.0.1:8787`.
+//! `LUNCHER_SERVER_URL` at run time sets the server base URL. The default is
+//! `LUNCHER_SERVER_URL` at build time (the release installers set it), else the
+//! `wrangler dev` address `http://127.0.0.1:8787`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -32,7 +33,10 @@ use tauri_plugin_autostart::ManagerExt;
 use api_client::{ApiClient, HttpApiClient, SharedApiClient};
 use session::{KeychainSessionStore, SessionState, SharedSessionStore};
 
-const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
+const DEFAULT_SERVER_URL: &str = match option_env!("LUNCHER_SERVER_URL") {
+    Some(url) => url,
+    None => "http://127.0.0.1:8787",
+};
 const MAIN_WINDOW: &str = "main";
 
 /// What the window shows about the server.

@@ -5,6 +5,7 @@
     "smoke": "node --test crates/server/tests/smoke.test.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
     "wrangler": "^4.171.0"
   }
 }

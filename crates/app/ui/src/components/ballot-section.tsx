@@ -12,6 +12,8 @@ import {
   type Lunch,
 } from "@/lib/api"
 
+const REFRESH_MS = 30_000
+
 type Props = { lunch: Lunch; member: Member; onSignedOut: () => void }
 
 function serviceLabels(services: string[]): string {
@@ -29,22 +31,31 @@ export function BallotSection({ lunch, member, onSignedOut }: Props) {
   const [maxWalk, setMaxWalk] = useState("")
   const [error, setError] = useState<string | null>(null)
 
+  const max = /^\d+$/.test(maxWalk) ? Number(maxWalk) : null
+  const filterInvalid = maxWalk !== "" && max === null
+
   useEffect(() => {
     let active = true
-    const max = maxWalk === "" ? null : Number(maxWalk)
-    command<Ballot>("today_ballot", { maxWalkMinutes: max }, onSignedOut)
-      .then((loaded) => {
-        if (!active) return
-        setBallot(loaded)
-        setError(null)
-      })
-      .catch((failure) => {
-        if (active) setError(errorMessage(failure))
-      })
+    const load = () =>
+      command<Ballot>("today_ballot", { maxWalkMinutes: max }, onSignedOut)
+        .then((loaded) => {
+          if (!active) return
+          setBallot(loaded)
+          setError(null)
+        })
+        .catch((failure) => {
+          if (active) setError(errorMessage(failure))
+        })
+    load()
+    // Restrictions and Nominations change without a Lunch event: reload now and then.
+    const timer = window.setInterval(load, REFRESH_MS)
+    window.addEventListener("focus", load)
     return () => {
       active = false
+      window.clearInterval(timer)
+      window.removeEventListener("focus", load)
     }
-  }, [lunch, maxWalk, onSignedOut])
+  }, [lunch, max, onSignedOut])
 
   return (
     <div className="flex flex-col gap-2">
@@ -61,13 +72,20 @@ export function BallotSection({ lunch, member, onSignedOut }: Props) {
             className="w-20"
             placeholder="Any"
             value={maxWalk}
+            step={1}
+            aria-invalid={filterInvalid}
             onChange={(event) => setMaxWalk(event.target.value)}
           />
         </div>
       </div>
+      {filterInvalid && (
+        <p className="text-sm text-muted-foreground">
+          Type a whole number of minutes. Showing every Candidate.
+        </p>
+      )}
       {ballot?.candidates.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          {maxWalk === ""
+          {max === null
             ? "No Candidates. Nominate a Place that serves every Attendee's Restrictions and fits the Format."
             : "No Candidates within that Walk time."}
         </p>

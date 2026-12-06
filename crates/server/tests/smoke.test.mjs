@@ -274,7 +274,10 @@ test("the ballot lists eligible Nominations and filters by Walk time", { timeout
   const session = await (await signIn("ada@example.test", adaPassword)).json();
   const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
   const post = (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-  const input = { name: "Corner Bistro", walk_minutes: 12, services: ["dine_in"], served_restriction_ids: [] };
+  // Ada joined today's Lunch and keeps her Restrictions, so the Place must serve them all.
+  const restrictions = await (await fetch(`${baseUrl}/v1/restrictions`, { headers })).json();
+  const served_restriction_ids = restrictions.map((r) => r.id);
+  const input = { name: "Corner Bistro", walk_minutes: 12, services: ["dine_in"], served_restriction_ids };
   const place = await (await post("/v1/places", input)).json();
   assert.equal((await post("/v1/nominations", { place_id: place.id })).status, 201);
 

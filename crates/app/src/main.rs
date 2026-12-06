@@ -1,6 +1,6 @@
 //! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
 //! tray icon. The window shows the sign-in screen until the member signs in, then the
-//! Places, Nominations and My Restrictions screens and whether the server is reachable. The session is
+//! today's Lunch, Places, Nominations and My Restrictions screens and whether the server is reachable. The session is
 //! kept in the OS keychain.
 //!
 //! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
@@ -11,10 +11,13 @@
 mod api_client;
 #[cfg(test)]
 mod fakes;
+mod lunch;
 mod places;
+mod realtime;
 mod session;
 
-use luncher_api::{MemberRestrictions, Nomination, Place, PlaceInput, Restriction};
+use lunch::TodayLunch;
+use luncher_api::{LunchCommand, MemberRestrictions, Nomination, Place, PlaceInput, Restriction};
 use places::CommandError;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -204,6 +207,36 @@ async fn withdraw_nomination(
     .await
 }
 
+/// Today's Lunch, `lunch: null` when nobody started one.
+#[tauri::command]
+async fn today_lunch(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<TodayLunch, CommandError> {
+    lunch::read(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        realtime::today(),
+    )
+    .await
+}
+
+/// Sends `command` to today's Lunch.
+#[tauri::command]
+async fn lunch_command(
+    command: LunchCommand,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<TodayLunch, CommandError> {
+    lunch::send(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        realtime::today(),
+        command,
+    )
+    .await
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -217,6 +250,7 @@ fn main() {
         std::env::var("LUNCHER_SERVER_URL").unwrap_or_else(|_| DEFAULT_SERVER_URL.to_owned());
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             None,
@@ -237,7 +271,9 @@ fn main() {
             edit_place,
             list_nominations,
             nominate,
-            withdraw_nomination
+            withdraw_nomination,
+            today_lunch,
+            lunch_command
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -250,6 +286,8 @@ fn main() {
             if let Err(error) = app.autolaunch().enable() {
                 eprintln!("luncher: could not register the login item: {error}");
             }
+
+            realtime::spawn(app.handle().clone());
 
             let open = MenuItem::with_id(app, "open", "Open Luncher", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

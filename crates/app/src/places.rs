@@ -183,7 +183,7 @@ fn member_restrictions_path(session: &StoredSession) -> String {
 }
 
 /// `segment` with every byte outside the URL unreserved set percent-encoded.
-fn encode_segment(segment: &str) -> String {
+pub(crate) fn encode_segment(segment: &str) -> String {
     segment
         .bytes()
         .map(|byte| match byte {
@@ -198,7 +198,7 @@ fn encode_segment(segment: &str) -> String {
 /// Sends `method` to the path `path` builds from the stored session, with its token and
 /// `body` as JSON. A missing session or a refused token is a `signed_out` error; a refused
 /// token also removes the stored session.
-async fn call<T: DeserializeOwned>(
+pub(crate) async fn call<T: DeserializeOwned>(
     store: &(impl SessionStore + ?Sized),
     client: &(impl ApiClient + ?Sized),
     method: HttpMethod,

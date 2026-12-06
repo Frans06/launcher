@@ -1,5 +1,6 @@
 import { useState } from "react"
 
+import { LunchScreen } from "@/components/lunch-screen"
 import { NominationsScreen } from "@/components/nominations-screen"
 import { PlacesScreen } from "@/components/places-screen"
 import { RestrictionsScreen } from "@/components/restrictions-screen"
@@ -97,13 +98,17 @@ export function App() {
       {state?.status === "signed_in" && (
         <>
           <MemberBar member={state.member} onSignOut={signOut} />
-          <Tabs defaultValue="places" className="w-full">
+          <Tabs defaultValue="lunch" className="w-full">
             <TabsList>
+              <TabsTrigger value="lunch">Lunch</TabsTrigger>
               <TabsTrigger value="places">Places</TabsTrigger>
               <TabsTrigger value="nominations">Nominations</TabsTrigger>
               <TabsTrigger value="restrictions">My Restrictions</TabsTrigger>
               <TabsTrigger value="server">Server</TabsTrigger>
             </TabsList>
+            <TabsContent value="lunch">
+              <LunchScreen member={state.member} onSignedOut={signedOut} />
+            </TabsContent>
             <TabsContent value="places">
               <PlacesScreen onSignedOut={signedOut} />
             </TabsContent>

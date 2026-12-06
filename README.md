@@ -27,7 +27,7 @@ Run `just` to list all commands. The manual steps follow.
 Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` once. The Wrangler build command installs `worker-build` into `~/.cargo/bin`, which must be on `PATH`.
 
 - `cargo test --workspace`: all native tests.
-- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, and that Restrictions, Places and Nominations persist in D1.
+- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, that Restrictions, Places and Nominations persist in D1, and that starting a Lunch runs in its Durable Object and reaches a connected WebSocket.
 - Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes, sign-in and every protected route answer 500; `/health` still answers.
 - Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
 - Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
@@ -47,6 +47,12 @@ cargo run -p luncher-admin -- remove --email ada@example.test --local
 In production, set the session key once with `npx wrangler secret put SESSION_SECRET` in `crates/server`, using `openssl rand -hex 32`. Changing it signs every member out.
 
 The app keeps the session in the OS keychain (service `com.gadventures.luncher`), so a member signs in once per laptop. Sign out removes it from the keychain.
+
+## Today's Lunch
+
+Any signed-in member starts today's Lunch from the Lunch tab with a Format (eat out or order in) and a Departure time; a second start on the same day is refused. Members join as Attendees, set their own Time limit and see who is coming. Any member changes the Format until the first Vote locks it.
+
+"Today" is the laptop's local date: the app sends it with every Lunch request, so all team members need the same time zone. Each day's Lunch runs in its own Durable Object (`LunchRoom`, binding `LUNCH`), which applies that day's commands one at a time and sends `lunch_started` and `lunch_changed` to every app connected to `GET /v1/lunches/{date}/events` (a WebSocket that needs the `Authorization` header). The app shows an OS notification when someone else starts the Lunch.
 
 ## Places and Restrictions
 

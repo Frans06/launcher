@@ -33,6 +33,72 @@ export type Nomination = {
   nominator_name: string
 }
 
+/** Mirrors `Format` from the `api` crate. */
+export type Format = "eat_out" | "order_in"
+
+export const FORMATS: { value: Format; label: string }[] = [
+  { value: "eat_out", label: "Eat out" },
+  { value: "order_in", label: "Order in" },
+]
+
+/** Mirrors `Attendee` from the `api` crate. */
+export type Attendee = {
+  member_id: string
+  name: string
+  time_limit_ms: number | null
+}
+
+/** Mirrors `Lunch` from the `api` crate. */
+export type Lunch = {
+  date: string
+  format: Format
+  departure_time_ms: number
+  started_by_id: string
+  started_by_name: string
+  format_locked: boolean
+  status: "open" | "closed"
+  attendees: Attendee[]
+}
+
+/** Mirrors `TodayLunch` from the app's `lunch` module. */
+export type TodayLunch = { date: string; lunch: Lunch | null }
+
+/** Mirrors `LunchCommand` from the `api` crate. */
+export type LunchCommand =
+  | { type: "start_lunch"; format: Format; departure_time_ms: number }
+  | { type: "set_format"; format: Format }
+  | { type: "join" }
+  | { type: "set_time_limit"; time_limit_ms: number | null }
+
+/** Mirrors `LunchEvent` from the `api` crate. */
+export type LunchEvent =
+  | { type: "lunch_started"; lunch: Lunch }
+  | { type: "lunch_changed"; lunch: Lunch }
+  | { type: "unknown" }
+
+/** `HH:MM` today, local time, as milliseconds since the Unix epoch. */
+export function todayAt(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number)
+  const date = new Date()
+  date.setHours(hours, minutes, 0, 0)
+  return date.getTime()
+}
+
+/** Milliseconds since the Unix epoch as local `HH:MM`. */
+export function clock(millis: number): string {
+  return new Date(millis).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+}
+
+/** Milliseconds since the Unix epoch as the `HH:MM` value of a time input. */
+export function timeInputValue(millis: number): string {
+  const date = new Date(millis)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /** Mirrors `MemberRestrictions` from the `api` crate. */
 export type MemberRestrictions = { restriction_ids: string[] }
 

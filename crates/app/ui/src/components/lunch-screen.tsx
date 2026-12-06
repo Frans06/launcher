@@ -246,6 +246,20 @@ export function LunchScreen({ member, onSignedOut }: Props) {
       )}
       {lunch && (
         <CardContent className="flex flex-col gap-4">
+          {open ? (
+            <p className="text-sm text-muted-foreground">
+              Voting closes at {clock(lunch.voting_closes_at_ms)}.
+            </p>
+          ) : (
+            <div role="status" className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium">Result</span>
+              <span>
+                {lunch.winner
+                  ? lunch.winner.name
+                  : "No winner: no Place got an approval."}
+              </span>
+            </div>
+          )}
           {open && (
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">Format</span>

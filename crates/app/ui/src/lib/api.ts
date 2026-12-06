@@ -53,10 +53,13 @@ export type Lunch = {
   date: string
   format: Format
   departure_time_ms: number
+  voting_closes_at_ms: number
   started_by_id: string
   started_by_name: string
   format_locked: boolean
   status: "open" | "closed"
+  /** The winning Place once voting closed; `null` while open and for no winner. */
+  winner: Place | null
   attendees: Attendee[]
 }
 
@@ -75,6 +78,7 @@ export type LunchCommand =
 export type LunchEvent =
   | { type: "lunch_started"; lunch: Lunch }
   | { type: "lunch_changed"; lunch: Lunch }
+  | { type: "result"; lunch: Lunch }
   | { type: "unknown" }
 
 /** `HH:MM` today, local time, as milliseconds since the Unix epoch. */

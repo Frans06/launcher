@@ -86,14 +86,36 @@ pub struct Notice {
 
 /// The notification `event` deserves for the member `my_id`, or `None`. `clock` formats a
 /// time in milliseconds since the Unix epoch as local wall-clock time. The member who
-/// started the Lunch gets no notification for it.
+/// started the Lunch gets no notification for it; everyone gets the Result.
 pub fn notice_for(
     event: &LunchEvent,
     my_id: &str,
     clock: impl Fn(i64) -> String,
 ) -> Option<Notice> {
-    let LunchEvent::LunchStarted { lunch } = event else {
-        return None;
+    let lunch = match event {
+        LunchEvent::LunchStarted { lunch } => lunch,
+        LunchEvent::Result { lunch } => {
+            let body = match &lunch.winner {
+                Some(place) => match lunch.format {
+                    Format::EatOut => format!(
+                        "We go to {}, leaving at {}.",
+                        place.name,
+                        clock(lunch.departure_time_ms)
+                    ),
+                    Format::OrderIn => format!(
+                        "We order from {}, for {}.",
+                        place.name,
+                        clock(lunch.departure_time_ms)
+                    ),
+                },
+                None => "No winner today: no Place got an approval.".to_owned(),
+            };
+            return Some(Notice {
+                title: "Result".to_owned(),
+                body,
+            });
+        }
+        LunchEvent::LunchChanged { .. } | LunchEvent::Unknown => return None,
     };
     if lunch.started_by_id == my_id {
         return None;
@@ -232,6 +254,41 @@ mod tests {
             "Ada started today's Lunch: eat out, leaving at 12:30. Join to vote."
         );
         assert_eq!(notice_for(&started_event(), "member-1", clock), None);
+    }
+
+    #[test]
+    fn a_result_notifies_everyone_with_the_winner_and_departure() {
+        let event: LunchEvent = serde_json::from_str(fixture("event_result.json")).unwrap();
+
+        for member in ["member-1", "member-2"] {
+            let notice = notice_for(&event, member, |_| "12:30".to_owned()).unwrap();
+            assert_eq!(notice.title, "Result");
+            assert_eq!(notice.body, "We go to Green Bowl, leaving at 12:30.");
+        }
+    }
+
+    #[test]
+    fn an_order_in_result_names_the_place_to_order_from() {
+        let mut event: LunchEvent = serde_json::from_str(fixture("event_result.json")).unwrap();
+        let LunchEvent::Result { lunch } = &mut event else {
+            unreachable!()
+        };
+        lunch.format = Format::OrderIn;
+
+        let notice = notice_for(&event, "member-2", |_| "12:30".to_owned()).unwrap();
+
+        assert_eq!(notice.body, "We order from Green Bowl, for 12:30.");
+    }
+
+    #[test]
+    fn a_result_with_no_winner_says_so() {
+        let event: LunchEvent =
+            serde_json::from_str(fixture("event_result_no_winner.json")).unwrap();
+
+        let notice = notice_for(&event, "member-2", |_| "12:30".to_owned()).unwrap();
+
+        assert_eq!(notice.title, "Result");
+        assert_eq!(notice.body, "No winner today: no Place got an approval.");
     }
 
     #[test]

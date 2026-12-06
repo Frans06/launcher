@@ -111,7 +111,7 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
 
 /// The database's current time in Unix milliseconds. The Worker compares it with session
 /// issue times from its own clock, so it must not come from the admin's machine.
-const DB_NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+const DB_NOW_MS: &str = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)";
 
 /// Runs `command` and returns what to print. A created or reset password is printed once
 /// and stored only as its argon2id hash. The database's clock becomes the password's change

@@ -192,6 +192,40 @@ pub enum LunchEvent {
     Unknown,
 }
 
+/// Where a Candidate comes from: an open Nomination, or the Recent winners used when no
+/// Nomination is eligible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateSource {
+    Nomination,
+    RecentWinner,
+}
+
+/// An Attendee a Candidate cannot get back by their Time limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlaggedAttendee {
+    pub member_id: String,
+    pub name: String,
+}
+
+/// A Place on the ballot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub place: Place,
+    pub source: CandidateSource,
+    /// Empty when the Candidate gets every Attendee back in time. A flagged Candidate stays
+    /// votable.
+    pub flagged_for: Vec<FlaggedAttendee>,
+}
+
+/// Body of `GET /v1/lunches/{date}/ballot`, optionally `?max_walk_minutes=N` to hide
+/// Candidates with a longer Walk time. Candidates are in rank order: unflagged first, then
+/// flagged. Empty when no Place is eligible; 404 `not_found` when the day has no Lunch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BallotResponse {
+    pub candidates: Vec<Candidate>,
+}
+
 /// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
 /// both with the resulting [`Place`]. A Place needs a name and at least one Service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +310,8 @@ pub fn fixture(name: &str) -> &'static str {
         }
         "event_lunch_started.json" => include_str!("../fixtures/event_lunch_started.json"),
         "event_lunch_changed.json" => include_str!("../fixtures/event_lunch_changed.json"),
+        "ballot_response.json" => include_str!("../fixtures/ballot_response.json"),
+        "empty_ballot_response.json" => include_str!("../fixtures/empty_ballot_response.json"),
         _ => panic!("no api fixture named {name}"),
     }
 }

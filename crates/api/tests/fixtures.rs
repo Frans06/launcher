@@ -1,9 +1,9 @@
 //! Every fixture deserializes into its wire type and serializes back to the same JSON.
 
 use luncher_api::{
-    CreateNominationRequest, CreateRestrictionRequest, ErrorBody, ErrorCode, HealthResponse,
-    LunchCommand, LunchEvent, LunchResponse, Member, MemberRestrictions, Nomination, Place,
-    PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
+    BallotResponse, CreateNominationRequest, CreateRestrictionRequest, ErrorBody, ErrorCode,
+    HealthResponse, LunchCommand, LunchEvent, LunchResponse, Member, MemberRestrictions,
+    Nomination, Place, PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -127,4 +127,10 @@ fn an_event_type_from_a_newer_server_is_unknown() {
     let event: LunchEvent =
         serde_json::from_str(r#"{"type":"result","winner_place_id":"place-1"}"#).unwrap();
     assert_eq!(event, LunchEvent::Unknown);
+}
+
+#[test]
+fn ballot_fixtures_round_trip() {
+    round_trips::<BallotResponse>("ballot_response.json");
+    round_trips::<BallotResponse>("empty_ballot_response.json");
 }

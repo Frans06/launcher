@@ -1,0 +1,26 @@
+{
+  "candidates": [
+    {
+      "place": {
+        "id": "place-green-bowl",
+        "name": "Green Bowl",
+        "walk_minutes": 7,
+        "services": ["dine_in", "takeaway"],
+        "served_restriction_ids": ["restriction-vegetarian"]
+      },
+      "source": "nomination",
+      "flagged_for": []
+    },
+    {
+      "place": {
+        "id": "place-far-diner",
+        "name": "Far Diner",
+        "walk_minutes": 25,
+        "services": ["dine_in"],
+        "served_restriction_ids": ["restriction-vegetarian"]
+      },
+      "source": "recent_winner",
+      "flagged_for": [{ "member_id": "member-2", "name": "Bob" }]
+    }
+  ]
+}

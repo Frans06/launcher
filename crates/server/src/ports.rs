@@ -1,7 +1,9 @@
 //! Ports the application layer depends on. Production wiring passes Cloudflare-backed
 //! implementations; tests pass in-memory fakes.
 
+use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
+use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 
@@ -116,4 +118,24 @@ pub trait PlaceStore {
         &self,
         nomination: &Nomination,
     ) -> impl Future<Output = Result<(), StoreError>>;
+}
+
+/// Each day's Lunch. Only the Lunch command handler writes it.
+pub trait LunchStore {
+    fn find_lunch(
+        &self,
+        date: &LunchDate,
+    ) -> impl Future<Output = Result<Option<Lunch>, StoreError>>;
+
+    /// Adds a new Lunch. `Ok(false)` when its date already has one; nothing is added then.
+    fn insert_lunch(&self, lunch: &Lunch) -> impl Future<Output = Result<bool, StoreError>>;
+
+    /// Replaces the stored Lunch of the same date, which must exist.
+    fn update_lunch(&self, lunch: &Lunch) -> impl Future<Output = Result<(), StoreError>>;
+}
+
+/// Sends a realtime event to every app connected to the Lunch's day. Delivery is best
+/// effort: an app that misses an event reloads the Lunch when it reconnects.
+pub trait Notifier {
+    fn notify(&self, event: &LunchEvent) -> impl Future<Output = ()>;
 }

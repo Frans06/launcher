@@ -5,7 +5,8 @@ use luncher_api::{
 };
 
 use crate::ports::{
-    Account, AccountStore, Clock, IdGen, PasswordHasher, PlaceStore, normalize_email,
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
+    normalize_email,
 };
 use crate::session;
 
@@ -52,12 +53,15 @@ pub const MAX_SIGN_IN_BODY_LEN: usize = 4096;
 pub const MAX_BODY_LEN: usize = 64 * 1024;
 
 /// Everything [`Application`] depends on.
-pub struct Ports<C, I, A, P, S> {
+pub struct Ports<C, I, A, P, S, L, N> {
     pub clock: C,
     pub ids: I,
     pub accounts: A,
     pub passwords: P,
     pub places: S,
+    pub lunches: L,
+    /// Reaches the apps connected to the day of the Lunch this application serves.
+    pub notifier: N,
     /// HMAC key that signs session tokens. Changing it signs every member out. A key shorter
     /// than [`MIN_SESSION_KEY_LEN`] bytes, empty included, makes sign-in and every protected
     /// route answer 500; `/health` still answers.
@@ -65,19 +69,21 @@ pub struct Ports<C, I, A, P, S> {
 }
 
 /// Routes requests. Generic over its ports so tests can inject fakes.
-pub struct Application<C, I, A, P, S> {
-    pub(crate) ports: Ports<C, I, A, P, S>,
+pub struct Application<C, I, A, P, S, L, N> {
+    pub(crate) ports: Ports<C, I, A, P, S, L, N>,
 }
 
-impl<C, I, A, P, S> Application<C, I, A, P, S>
+impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
 where
     C: Clock,
     I: IdGen,
     A: AccountStore,
     P: PasswordHasher,
     S: PlaceStore,
+    L: LunchStore,
+    N: Notifier,
 {
-    pub fn new(ports: Ports<C, I, A, P, S>) -> Self {
+    pub fn new(ports: Ports<C, I, A, P, S, L, N>) -> Self {
         Self { ports }
     }
 
@@ -110,6 +116,18 @@ where
                     Err(response) => return response,
                 };
                 self.places_route(request, &segments, &account).await
+            }
+            ["v1", "lunches", date] if request.method == Method::Get => {
+                match self.authenticate(request).await {
+                    Ok(_) => self.lunch_route(request, date, None).await,
+                    Err(response) => response,
+                }
+            }
+            ["v1", "lunches", date, "commands"] if request.method == Method::Post => {
+                match self.authenticate(request).await {
+                    Ok(account) => self.lunch_route(request, date, Some(&account)).await,
+                    Err(response) => response,
+                }
             }
             _ => not_found_empty(),
         }

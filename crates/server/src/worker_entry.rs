@@ -1,20 +1,27 @@
 //! Production wiring: adapts the Workers runtime to [`Application`] and supplies
 //! Cloudflare-backed ports.
 
+use luncher_api::LunchEvent;
 use luncher_core::Timestamp;
+use luncher_core::lunch::{Attendee, Format, Lunch, LunchDate, LunchRecord, LunchStatus};
 use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
 use worker::js_sys::{self, Function, Reflect};
-use worker::wasm_bindgen::{JsCast, JsValue};
-use worker::{Context, D1Database, Date, Env, Headers, console_error, event};
+use worker::wasm_bindgen::{self, JsCast, JsValue};
+use worker::{
+    Context, D1Database, Date, DurableObject, Env, Headers, State, WebSocket,
+    WebSocketIncomingMessage, WebSocketPair, console_error, durable_object, event,
+};
 
 use crate::application::{
     Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response, is_valid_session_key,
 };
 use crate::password::Argon2Hasher;
 use crate::places_routes::{service_from_wire, service_to_wire};
-use crate::ports::{Account, AccountStore, Clock, IdGen, PlaceStore, StoreError};
+use crate::ports::{
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PlaceStore, StoreError,
+};
 
 /// Reads the time from the JavaScript `Date`.
 struct WorkerClock;
@@ -398,21 +405,224 @@ fn session_key(env: &Env) -> Vec<u8> {
     secret.into_bytes()
 }
 
-#[event(fetch)]
-async fn fetch(
-    mut req: worker::Request,
-    env: Env,
-    _ctx: Context,
-) -> worker::Result<worker::Response> {
-    let session_key = session_key(&env);
-    let app = Application::new(Ports {
+/// Reads and writes the D1 `lunch` and `attendance` tables.
+struct D1Lunches(D1Database);
+
+#[derive(Deserialize)]
+struct LunchRow {
+    date: String,
+    format: String,
+    departure_time: i64,
+    started_by: String,
+    format_locked: i64,
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct AttendanceRow {
+    member_id: String,
+    time_limit: Option<i64>,
+}
+
+fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::EatOut => "eat_out",
+        Format::OrderIn => "order_in",
+    }
+}
+
+fn status_name(status: LunchStatus) -> &'static str {
+    match status {
+        LunchStatus::Open => "open",
+        LunchStatus::Closed => "closed",
+    }
+}
+
+impl D1Lunches {
+    fn attendance_statements(
+        &self,
+        lunch: &Lunch,
+    ) -> Result<Vec<worker::D1PreparedStatement>, StoreError> {
+        let date = JsValue::from_str(lunch.date().as_str());
+        let mut statements = vec![
+            self.0
+                .prepare("DELETE FROM attendance WHERE lunch_date = ?1")
+                .bind(&[date.clone()])
+                .map_err(store_error)?,
+        ];
+        for (position, attendee) in lunch.attendees().iter().enumerate() {
+            let time_limit = attendee.time_limit().map_or(JsValue::NULL, |limit| {
+                JsValue::from_f64(limit.unix_millis() as f64)
+            });
+            statements.push(
+                self.0
+                    .prepare(
+                        "INSERT INTO attendance (lunch_date, member_id, position, time_limit) \
+                         VALUES (?1, ?2, ?3, ?4)",
+                    )
+                    .bind(&[
+                        date.clone(),
+                        JsValue::from_str(attendee.member_id()),
+                        JsValue::from_f64(position as f64),
+                        time_limit,
+                    ])
+                    .map_err(store_error)?,
+            );
+        }
+        Ok(statements)
+    }
+
+    fn lunch_values(lunch: &Lunch) -> [JsValue; 6] {
+        [
+            JsValue::from_str(lunch.date().as_str()),
+            JsValue::from_str(format_name(lunch.format())),
+            JsValue::from_f64(lunch.departure_time().unix_millis() as f64),
+            JsValue::from_str(lunch.started_by()),
+            JsValue::from_f64(if lunch.format_locked() { 1.0 } else { 0.0 }),
+            JsValue::from_str(status_name(lunch.status())),
+        ]
+    }
+}
+
+impl LunchStore for D1Lunches {
+    async fn find_lunch(&self, date: &LunchDate) -> Result<Option<Lunch>, StoreError> {
+        let key = JsValue::from_str(date.as_str());
+        let row: Option<LunchRow> = self
+            .0
+            .prepare(
+                "SELECT date, format, departure_time, started_by, format_locked, status \
+                 FROM lunch WHERE date = ?1",
+            )
+            .bind(&[key.clone()])
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let attendees: Vec<AttendanceRow> = self
+            .0
+            .prepare(
+                "SELECT member_id, time_limit FROM attendance \
+                 WHERE lunch_date = ?1 ORDER BY position",
+            )
+            .bind(&[key])
+            .map_err(store_error)?
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        let format = match row.format.as_str() {
+            "eat_out" => Format::EatOut,
+            "order_in" => Format::OrderIn,
+            _ => return Err(corrupt("Lunch")),
+        };
+        let status = match row.status.as_str() {
+            "open" => LunchStatus::Open,
+            "closed" => LunchStatus::Closed,
+            _ => return Err(corrupt("Lunch")),
+        };
+        Ok(Some(Lunch::restore(LunchRecord {
+            date: LunchDate::parse(&row.date).ok_or_else(|| corrupt("Lunch"))?,
+            format,
+            departure_time: Timestamp::from_unix_millis(row.departure_time),
+            started_by: row.started_by,
+            format_locked: row.format_locked != 0,
+            status,
+            attendees: attendees
+                .into_iter()
+                .map(|row| {
+                    Attendee::new(
+                        row.member_id,
+                        row.time_limit.map(Timestamp::from_unix_millis),
+                    )
+                })
+                .collect(),
+        })))
+    }
+
+    async fn insert_lunch(&self, lunch: &Lunch) -> Result<bool, StoreError> {
+        let inserted: Option<RestrictionIdRow> = self
+            .0
+            .prepare(
+                "INSERT INTO lunch (date, format, departure_time, started_by, format_locked, \
+                 status) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (date) DO NOTHING \
+                 RETURNING date AS restriction_id",
+            )
+            .bind(&Self::lunch_values(lunch))
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        if inserted.is_none() {
+            return Ok(false);
+        }
+        self.0
+            .batch(self.attendance_statements(lunch)?)
+            .await
+            .map_err(store_error)?;
+        Ok(true)
+    }
+
+    async fn update_lunch(&self, lunch: &Lunch) -> Result<(), StoreError> {
+        let mut statements = vec![
+            self.0
+                .prepare(
+                    "UPDATE lunch SET format = ?2, departure_time = ?3, started_by = ?4, \
+                     format_locked = ?5, status = ?6 WHERE date = ?1",
+                )
+                .bind(&Self::lunch_values(lunch))
+                .map_err(store_error)?,
+        ];
+        statements.extend(self.attendance_statements(lunch)?);
+        self.0.batch(statements).await.map_err(store_error)?;
+        Ok(())
+    }
+}
+
+/// Sends nothing. Routes outside a Lunch Durable Object change no Lunch.
+struct NoNotifier;
+
+impl Notifier for NoNotifier {
+    async fn notify(&self, _event: &LunchEvent) {}
+}
+
+/// Sends each event to the WebSockets a Lunch Durable Object holds.
+struct SocketNotifier(Vec<WebSocket>);
+
+impl Notifier for SocketNotifier {
+    async fn notify(&self, event: &LunchEvent) {
+        let text = serde_json::to_string(event).expect("wire types always serialize");
+        for socket in &self.0 {
+            if let Err(error) = socket.send_with_str(&text) {
+                console_error!("notifier: {error}");
+            }
+        }
+    }
+}
+
+type WorkerApplication<N> =
+    Application<WorkerClock, WorkerIdGen, D1Accounts, Argon2Hasher, D1Places, D1Lunches, N>;
+
+fn application<N: Notifier>(env: &Env, notifier: N) -> worker::Result<WorkerApplication<N>> {
+    Ok(Application::new(Ports {
         clock: WorkerClock,
         ids: WorkerIdGen,
         accounts: D1Accounts(env.d1("DB")?),
         passwords: Argon2Hasher,
         places: D1Places(env.d1("DB")?),
-        session_key,
-    });
+        lunches: D1Lunches(env.d1("DB")?),
+        notifier,
+        session_key: session_key(env),
+    }))
+}
+
+async fn serve<N: Notifier>(
+    app: &WorkerApplication<N>,
+    mut req: worker::Request,
+) -> worker::Result<worker::Response> {
     let body = req.text().await?;
     let request = Request {
         method: method(req.method()),
@@ -421,6 +631,92 @@ async fn fetch(
         body: (!body.is_empty()).then_some(body),
     };
     to_worker(app.handle(&request).await)
+}
+
+/// The `{date}` of a `/v1/lunches/{date}/...` path.
+fn lunch_date(path: &str) -> Option<&str> {
+    let mut segments = path.strip_prefix("/v1/lunches/")?.split('/');
+    segments.next().filter(|date| !date.is_empty())
+}
+
+#[event(fetch)]
+async fn fetch(req: worker::Request, env: Env, _ctx: Context) -> worker::Result<worker::Response> {
+    if let Some(date) = lunch_date(&req.path()) {
+        let stub = env
+            .durable_object("LUNCH")?
+            .id_from_name(date)?
+            .get_stub()?;
+        return stub.fetch_with_request(req).await;
+    }
+    serve(&application(&env, NoNotifier)?, req).await
+}
+
+/// One day's Lunch. Runs that day's routes one request at a time and holds the WebSockets
+/// of the apps connected to `/v1/lunches/{date}/events`.
+#[durable_object]
+pub struct LunchRoom {
+    state: State,
+    env: Env,
+    commands: futures_util::lock::Mutex<()>,
+}
+
+impl DurableObject for LunchRoom {
+    fn new(state: State, env: Env) -> Self {
+        Self {
+            state,
+            env,
+            commands: futures_util::lock::Mutex::new(()),
+        }
+    }
+
+    async fn fetch(&self, req: worker::Request) -> worker::Result<worker::Response> {
+        let app = application(&self.env, SocketNotifier(self.state.get_websockets()))?;
+        if req.path().ends_with("/events") {
+            let upgrade = req.headers().get("upgrade")?;
+            if !upgrade.is_some_and(|value| value.eq_ignore_ascii_case("websocket")) {
+                return Ok(worker::Response::empty()?.with_status(426));
+            }
+            let request = Request {
+                method: Method::Get,
+                path: req.path(),
+                authorization: req.headers().get("authorization")?,
+                body: None,
+            };
+            if let Err(response) = app.authenticate(&request).await {
+                return to_worker(response);
+            }
+            let pair = WebSocketPair::new()?;
+            self.state.accept_web_socket(&pair.server);
+            return worker::Response::from_websocket(pair.client);
+        }
+        let _one_at_a_time = self.commands.lock().await;
+        serve(&app, req).await
+    }
+
+    async fn websocket_message(
+        &self,
+        _ws: WebSocket,
+        _message: WebSocketIncomingMessage,
+    ) -> worker::Result<()> {
+        Ok(())
+    }
+
+    async fn websocket_close(
+        &self,
+        ws: WebSocket,
+        code: usize,
+        reason: String,
+        _was_clean: bool,
+    ) -> worker::Result<()> {
+        let code = u16::try_from(code).unwrap_or(1000);
+        let _ = ws.close(Some(code), Some(reason));
+        Ok(())
+    }
+
+    async fn websocket_error(&self, _ws: WebSocket, error: worker::Error) -> worker::Result<()> {
+        console_error!("websocket: {error}");
+        Ok(())
+    }
 }
 
 fn method(method: worker::Method) -> Method {

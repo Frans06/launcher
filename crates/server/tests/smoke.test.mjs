@@ -219,3 +219,52 @@ test("Nominations persist in D1 and only open ones are listed", { timeout: 600_0
   assert.deepEqual(await (await call("GET", "/v1/nominations")).json(), []);
   assert.equal((await call("POST", "/v1/nominations", { place_id: place.id })).status, 201);
 });
+
+test("starting a Lunch runs in its Durable Object and reaches a connected app", { timeout: 600_000 }, async () => {
+  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+  const date = "2026-12-05";
+  const lunchUrl = `${baseUrl}/v1/lunches/${date}`;
+
+  assert.deepEqual(await (await fetch(lunchUrl, { headers })).json(), { lunch: null });
+
+  const refused = new WebSocket(`${lunchUrl.replace("http", "ws")}/events`);
+  await new Promise((resolveRefused, reject) => {
+    refused.addEventListener("error", resolveRefused, { once: true });
+    refused.addEventListener("open", () => reject(new Error("opened without a token")), { once: true });
+  });
+
+  const socket = new WebSocket(`${lunchUrl.replace("http", "ws")}/events`, { headers });
+  await new Promise((resolveOpen, reject) => {
+    socket.addEventListener("open", resolveOpen, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  const event = new Promise((resolveEvent) =>
+    socket.addEventListener("message", (message) => resolveEvent(JSON.parse(message.data)), { once: true }),
+  );
+
+  const departure = Date.now() + 90 * 60_000;
+  const started = await fetch(`${lunchUrl}/commands`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ type: "start_lunch", format: "eat_out", departure_time_ms: departure }),
+  });
+  assert.equal(started.status, 200);
+  const { lunch } = await started.json();
+  assert.equal(lunch.started_by_name, "Ada");
+  assert.deepEqual(await event, { type: "lunch_started", lunch });
+  socket.close();
+
+  const again = await fetch(`${lunchUrl}/commands`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ type: "start_lunch", format: "order_in", departure_time_ms: departure }),
+  });
+  assert.equal(again.status, 409);
+
+  const joined = await fetch(`${lunchUrl}/commands`, { method: "POST", headers, body: '{"type":"join"}' });
+  assert.deepEqual((await joined.json()).lunch.attendees, [
+    { member_id: session.member.id, name: "Ada", time_limit_ms: null },
+  ]);
+  assert.deepEqual((await (await fetch(lunchUrl, { headers })).json()).lunch.attendees.length, 1);
+});

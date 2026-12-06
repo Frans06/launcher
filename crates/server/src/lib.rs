@@ -2,6 +2,7 @@
 //! the `wasm32` entry point wires it to Cloudflare bindings.
 
 pub mod application;
+mod lunch_routes;
 pub mod password;
 mod places_routes;
 pub mod ports;

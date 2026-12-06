@@ -1,0 +1,189 @@
+//! Routes for a day's Lunch: read it, and send it commands.
+//!
+//! Every change goes through [`luncher_core::lunch::apply_command`]; production runs these
+//! routes inside the day's Durable Object, so commands for one day run one at a time.
+
+use luncher_api as api;
+use luncher_api::ErrorCode;
+use luncher_core::Timestamp;
+use luncher_core::lunch::{self, Command, DomainError, Format, Lunch, LunchDate, LunchStatus};
+
+use crate::application::{Application, Request, Response, error, json, parse_body};
+use crate::places_routes::{bad_request, store};
+use crate::ports::{
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
+};
+
+impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
+where
+    C: Clock,
+    I: IdGen,
+    A: AccountStore,
+    P: PasswordHasher,
+    S: PlaceStore,
+    L: LunchStore,
+    N: Notifier,
+{
+    /// `GET /v1/lunches/{date}` when `member` is `None`, otherwise
+    /// `POST /v1/lunches/{date}/commands` sent by `member`.
+    pub(crate) async fn lunch_route(
+        &self,
+        request: &Request,
+        date: &str,
+        member: Option<&Account>,
+    ) -> Response {
+        let result = match (LunchDate::parse(date), member) {
+            (None, _) => Err(bad_request("the date must be a real day as YYYY-MM-DD")),
+            (Some(date), None) => self.read_lunch(&date).await,
+            (Some(date), Some(member)) => self.run_command(request, date, member).await,
+        };
+        result.unwrap_or_else(|response| response)
+    }
+
+    async fn read_lunch(&self, date: &LunchDate) -> Result<Response, Response> {
+        let lunch = self.ports.lunches.find_lunch(date).await.map_err(store)?;
+        let lunch = match lunch {
+            Some(lunch) => Some(self.lunch_to_wire(&lunch).await?),
+            None => None,
+        };
+        Ok(json(200, &api::LunchResponse { lunch }))
+    }
+
+    async fn run_command(
+        &self,
+        request: &Request,
+        date: LunchDate,
+        member: &Account,
+    ) -> Result<Response, Response> {
+        let body: api::LunchCommand = parse_body(request)?;
+        let current = self.ports.lunches.find_lunch(&date).await.map_err(store)?;
+        let command = command_from_wire(body, date, member);
+        let starting = matches!(command, Command::StartLunch { .. });
+        let now = self.ports.clock.now();
+        let next = lunch::apply_command(current.as_ref(), command, now).map_err(refusal)?;
+        if current.is_none() {
+            if !self
+                .ports
+                .lunches
+                .insert_lunch(&next)
+                .await
+                .map_err(store)?
+            {
+                return Err(refusal(DomainError::AlreadyStarted));
+            }
+        } else {
+            self.ports
+                .lunches
+                .update_lunch(&next)
+                .await
+                .map_err(store)?;
+        }
+        let lunch = self.lunch_to_wire(&next).await?;
+        let event = if starting {
+            api::LunchEvent::LunchStarted {
+                lunch: lunch.clone(),
+            }
+        } else {
+            api::LunchEvent::LunchChanged {
+                lunch: lunch.clone(),
+            }
+        };
+        self.ports.notifier.notify(&event).await;
+        Ok(json(200, &api::LunchResponse { lunch: Some(lunch) }))
+    }
+
+    /// `lunch` with member names. An account that is gone shows its id as the name.
+    async fn lunch_to_wire(&self, lunch: &Lunch) -> Result<api::Lunch, Response> {
+        let accounts = self.ports.accounts.list_accounts().await.map_err(store)?;
+        let name = |member_id: &str| {
+            accounts
+                .iter()
+                .find(|account| account.id == member_id)
+                .map_or(member_id, |account| account.name.as_str())
+                .to_owned()
+        };
+        Ok(api::Lunch {
+            date: lunch.date().as_str().to_owned(),
+            format: format_to_wire(lunch.format()),
+            departure_time_ms: lunch.departure_time().unix_millis(),
+            started_by_id: lunch.started_by().to_owned(),
+            started_by_name: name(lunch.started_by()),
+            format_locked: lunch.format_locked(),
+            status: match lunch.status() {
+                LunchStatus::Open => api::LunchStatus::Open,
+                LunchStatus::Closed => api::LunchStatus::Closed,
+            },
+            attendees: lunch
+                .attendees()
+                .iter()
+                .map(|attendee| api::Attendee {
+                    member_id: attendee.member_id().to_owned(),
+                    name: name(attendee.member_id()),
+                    time_limit_ms: attendee.time_limit().map(Timestamp::unix_millis),
+                })
+                .collect(),
+        })
+    }
+}
+
+fn command_from_wire(command: api::LunchCommand, date: LunchDate, member: &Account) -> Command {
+    match command {
+        api::LunchCommand::StartLunch {
+            format,
+            departure_time_ms,
+        } => Command::StartLunch {
+            date,
+            format: format_from_wire(format),
+            departure_time: Timestamp::from_unix_millis(departure_time_ms),
+            started_by: member.id.clone(),
+        },
+        api::LunchCommand::SetFormat { format } => Command::SetFormat {
+            format: format_from_wire(format),
+        },
+        api::LunchCommand::Join => Command::Join {
+            member_id: member.id.clone(),
+        },
+        api::LunchCommand::SetTimeLimit { time_limit_ms } => Command::SetTimeLimit {
+            member_id: member.id.clone(),
+            time_limit: time_limit_ms.map(Timestamp::from_unix_millis),
+        },
+    }
+}
+
+fn refusal(refused: DomainError) -> Response {
+    match refused {
+        DomainError::AlreadyStarted => error(
+            409,
+            ErrorCode::Conflict,
+            "Someone already started today's Lunch.",
+        ),
+        DomainError::NoLunch => error(404, ErrorCode::NotFound, "Nobody started this Lunch yet."),
+        DomainError::DepartureNotInFuture => {
+            bad_request("The Departure time must be in the future.")
+        }
+        DomainError::FormatLocked => error(
+            409,
+            ErrorCode::Conflict,
+            "The Format is locked: someone already voted.",
+        ),
+        DomainError::Closed => error(409, ErrorCode::Conflict, "Voting for this Lunch closed."),
+        DomainError::NotAttendee => error(403, ErrorCode::Forbidden, "Join the Lunch first."),
+        DomainError::TimeLimitNotAfterDeparture => {
+            bad_request("The Time limit must be after the Departure time.")
+        }
+    }
+}
+
+pub(crate) fn format_from_wire(format: api::Format) -> Format {
+    match format {
+        api::Format::EatOut => Format::EatOut,
+        api::Format::OrderIn => Format::OrderIn,
+    }
+}
+
+pub(crate) fn format_to_wire(format: Format) -> api::Format {
+    match format {
+        Format::EatOut => api::Format::EatOut,
+        Format::OrderIn => api::Format::OrderIn,
+    }
+}

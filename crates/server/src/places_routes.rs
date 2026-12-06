@@ -11,15 +11,20 @@ use crate::application::{
     Application, Method, Request, Response, error, internal_error, json, no_content,
     not_found_empty, parse_body,
 };
-use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher, PlaceStore, StoreError};
+use crate::ports::{
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
+    StoreError,
+};
 
-impl<C, I, A, P, S> Application<C, I, A, P, S>
+impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
 where
     C: Clock,
     I: IdGen,
     A: AccountStore,
     P: PasswordHasher,
     S: PlaceStore,
+    L: LunchStore,
+    N: Notifier,
 {
     /// Answers an authenticated request to `/v1/restrictions`, `/v1/members/{id}/restrictions`,
     /// `/v1/nominations`, `/v1/nominations/{id}`,
@@ -327,11 +332,11 @@ fn own_member(account: &Account, member_id: &str) -> Result<(), Response> {
     }
 }
 
-fn store(_: StoreError) -> Response {
+pub(crate) fn store(_: StoreError) -> Response {
     internal_error()
 }
 
-fn bad_request(message: &str) -> Response {
+pub(crate) fn bad_request(message: &str) -> Response {
     error(400, ErrorCode::BadRequest, message)
 }
 

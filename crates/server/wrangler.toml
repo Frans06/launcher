@@ -12,3 +12,12 @@ binding = "DB"
 database_name = "luncher"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
+
+# One Lunch Durable Object per day, named by the date. It runs that day's commands one at
+# a time and holds the apps' WebSockets.
+[durable_objects]
+bindings = [{ name = "LUNCH", class_name = "LunchRoom" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LunchRoom"]

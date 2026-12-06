@@ -4,13 +4,16 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use luncher_api::LunchEvent;
 use luncher_api::{ErrorBody, ErrorCode, SignInResponse, fixture};
 use luncher_core::Timestamp;
+use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use luncher_server::application::{Application, Method, Ports, Request, Response};
 use luncher_server::ports::{
-    Account, AccountStore, Clock, IdGen, PasswordHasher, PlaceStore, StoreError,
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
+    StoreError,
 };
 
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -211,13 +214,87 @@ impl PlaceStore for FakePlaces {
     }
 }
 
-pub type App = Application<FakeClock, SeqIds, FakeAccounts, PlainHasher, FakePlaces>;
+/// In-memory [`LunchStore`]. `failing` makes every call fail.
+#[derive(Clone, Default)]
+pub struct FakeLunches {
+    pub lunches: Rc<RefCell<Vec<Lunch>>>,
+    pub failing: Rc<Cell<bool>>,
+    /// Makes `find_lunch` answer `None`, as if another writer stored the Lunch after the read.
+    pub hidden_on_read: Rc<Cell<bool>>,
+}
+
+impl FakeLunches {
+    fn check(&self) -> Result<(), StoreError> {
+        if self.failing.get() {
+            Err(StoreError("store down".to_owned()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl LunchStore for FakeLunches {
+    async fn find_lunch(&self, date: &LunchDate) -> Result<Option<Lunch>, StoreError> {
+        self.check()?;
+        if self.hidden_on_read.get() {
+            return Ok(None);
+        }
+        Ok(self
+            .lunches
+            .borrow()
+            .iter()
+            .find(|lunch| lunch.date() == date)
+            .cloned())
+    }
+
+    async fn insert_lunch(&self, lunch: &Lunch) -> Result<bool, StoreError> {
+        self.check()?;
+        let mut lunches = self.lunches.borrow_mut();
+        if lunches.iter().any(|other| other.date() == lunch.date()) {
+            return Ok(false);
+        }
+        lunches.push(lunch.clone());
+        Ok(true)
+    }
+
+    async fn update_lunch(&self, lunch: &Lunch) -> Result<(), StoreError> {
+        self.check()?;
+        let mut lunches = self.lunches.borrow_mut();
+        lunches.retain(|other| other.date() != lunch.date());
+        lunches.push(lunch.clone());
+        Ok(())
+    }
+}
+
+/// Records every event it is asked to send.
+#[derive(Clone, Default)]
+pub struct RecordingNotifier {
+    pub events: Rc<RefCell<Vec<LunchEvent>>>,
+}
+
+impl Notifier for RecordingNotifier {
+    async fn notify(&self, event: &LunchEvent) {
+        self.events.borrow_mut().push(event.clone());
+    }
+}
+
+pub type App = Application<
+    FakeClock,
+    SeqIds,
+    FakeAccounts,
+    PlainHasher,
+    FakePlaces,
+    FakeLunches,
+    RecordingNotifier,
+>;
 
 pub struct World {
     pub app: App,
     pub now: Rc<Cell<i64>>,
     pub accounts: FakeAccounts,
     pub places: FakePlaces,
+    pub lunches: FakeLunches,
+    pub notifier: RecordingNotifier,
     pub passwords: PlainHasher,
 }
 
@@ -231,11 +308,15 @@ impl World {
         let accounts = FakeAccounts::default();
         let passwords = PlainHasher::default();
         let places = FakePlaces::default();
+        let lunches = FakeLunches::default();
+        let notifier = RecordingNotifier::default();
         let app = Application::new(Ports {
             clock: FakeClock(now.clone()),
             ids: SeqIds::default(),
             accounts: accounts.clone(),
             places: places.clone(),
+            lunches: lunches.clone(),
+            notifier: notifier.clone(),
             passwords: passwords.clone(),
             session_key,
         });
@@ -245,6 +326,8 @@ impl World {
             accounts,
             passwords,
             places,
+            lunches,
+            notifier,
         }
     }
 

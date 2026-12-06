@@ -237,7 +237,8 @@ pub struct Candidate {
 
 /// Body of `GET /v1/lunches/{date}/ballot`, optionally `?max_walk_minutes=N` to hide
 /// Candidates with a longer Walk time. Candidates are in rank order: unflagged first, then
-/// flagged. Empty when no Place is eligible; 404 `not_found` when the day has no Lunch.
+/// flagged. Empty when no Place is eligible; 404 `not_found` when the day has no Lunch;
+/// 409 `conflict` once voting closed (the Lunch's `winner` is the Result).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BallotResponse {
     pub candidates: Vec<Candidate>,

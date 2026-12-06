@@ -1,5 +1,6 @@
 //! Keeps a WebSocket to today's Lunch events open while a member is signed in. Each event
-//! goes to the window as a `lunch-event` and, for a started Lunch, to an OS notification.
+//! goes to the window as a `lunch-event`; a started Lunch and a Result also go to an OS
+//! notification.
 
 use std::time::Duration;
 

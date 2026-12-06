@@ -78,6 +78,9 @@ where
             .await
             .map_err(store)?
             .ok_or_else(|| error(404, ErrorCode::NotFound, "Nobody started this Lunch yet."))?;
+        if lunch.status() == LunchStatus::Closed {
+            return Err(refusal(DomainError::Closed));
+        }
         let full = self.full_ballot(&lunch).await.map_err(store)?.ballot;
         let counts: BTreeMap<PlaceId, u32> =
             voting::approval_counts(&lunch, &full).into_iter().collect();

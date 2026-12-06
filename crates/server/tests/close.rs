@@ -195,3 +195,20 @@ fn voting_closes_the_settings_lead_before_departure_while_the_lunch_is_open() {
         None
     );
 }
+
+#[test]
+fn a_closed_lunch_has_no_ballot() {
+    let world = started_world();
+    assert_eq!(vote(&world, &world.bob_token(), &["pizza"]).status, 200);
+    close(&world);
+
+    let response = world.call(
+        Method::Get,
+        "/v1/lunches/2026-12-05/ballot",
+        &world.bob_token(),
+        None,
+    );
+
+    assert_eq!(response.status, 409);
+    assert_eq!(error_code(&response), ErrorCode::Conflict);
+}

@@ -2,6 +2,7 @@
 //! implementations; tests pass in-memory fakes.
 
 use luncher_core::Timestamp;
+use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 
 /// Source of the current time.
@@ -46,6 +47,9 @@ pub trait AccountStore {
 
     /// The account with this id, if any.
     fn find_by_id(&self, id: &str) -> impl Future<Output = Result<Option<Account>, StoreError>>;
+
+    /// Every account, in no particular order.
+    fn list_accounts(&self) -> impl Future<Output = Result<Vec<Account>, StoreError>>;
 }
 
 /// Checks a password against a stored hash.
@@ -90,4 +94,26 @@ pub trait PlaceStore {
 
     /// Stores `place`, replacing any Place with the same id.
     fn save_place(&self, place: &Place) -> impl Future<Output = Result<(), StoreError>>;
+
+    /// Every open Nomination, in no particular order.
+    fn list_open_nominations(&self) -> impl Future<Output = Result<Vec<Nomination>, StoreError>>;
+
+    /// Adds the open `nomination`. `Ok(false)` when its nominator already has an open
+    /// Nomination of the same Place; nothing is added then.
+    fn add_nomination(
+        &self,
+        nomination: &Nomination,
+    ) -> impl Future<Output = Result<bool, StoreError>>;
+
+    /// The Nomination with this id, whatever its status.
+    fn find_nomination(
+        &self,
+        id: &NominationId,
+    ) -> impl Future<Output = Result<Option<Nomination>, StoreError>>;
+
+    /// Stores the status of `nomination`, which must exist.
+    fn save_nomination(
+        &self,
+        nomination: &Nomination,
+    ) -> impl Future<Output = Result<(), StoreError>>;
 }

@@ -2,6 +2,7 @@
 //! Cloudflare-backed ports.
 
 use luncher_core::Timestamp;
+use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
 use worker::js_sys::{self, Function, Reflect};
@@ -69,13 +70,17 @@ impl D1Accounts {
             .first(None)
             .await
             .map_err(store_error)?;
-        Ok(row.map(|row| Account {
-            id: row.id,
-            name: row.name,
-            email: row.email,
-            password_hash: row.password_hash,
-            password_changed_at: Timestamp::from_unix_millis(row.password_changed_at),
-        }))
+        Ok(row.map(account_from_row))
+    }
+}
+
+fn account_from_row(row: TeamMemberRow) -> Account {
+    Account {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        password_hash: row.password_hash,
+        password_changed_at: Timestamp::from_unix_millis(row.password_changed_at),
     }
 }
 
@@ -86,6 +91,18 @@ impl AccountStore for D1Accounts {
 
     async fn find_by_id(&self, id: &str) -> Result<Option<Account>, StoreError> {
         self.find_one("id", id).await
+    }
+
+    async fn list_accounts(&self) -> Result<Vec<Account>, StoreError> {
+        let rows: Vec<TeamMemberRow> = self
+            .0
+            .prepare(SELECT_TEAM_MEMBER)
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        Ok(rows.into_iter().map(account_from_row).collect())
     }
 }
 
@@ -118,6 +135,39 @@ struct PlaceRow {
     served_restriction_ids: String,
 }
 
+#[derive(Deserialize)]
+struct NominationRow {
+    id: String,
+    place_id: String,
+    nominator_id: String,
+    status: String,
+}
+
+const SELECT_NOMINATION: &str = "SELECT id, place_id, nominator_id, status FROM nomination";
+
+fn nomination_from_row(row: NominationRow) -> Result<Nomination, StoreError> {
+    let status = match row.status.as_str() {
+        "open" => NominationStatus::Open,
+        "won" => NominationStatus::Won,
+        "withdrawn" => NominationStatus::Withdrawn,
+        _ => return Err(corrupt("Nomination")),
+    };
+    Ok(Nomination::from_parts(
+        NominationId::new(row.id),
+        PlaceId::new(row.place_id),
+        row.nominator_id,
+        status,
+    ))
+}
+
+fn nomination_status(status: NominationStatus) -> &'static str {
+    match status {
+        NominationStatus::Open => "open",
+        NominationStatus::Won => "won",
+        NominationStatus::Withdrawn => "withdrawn",
+    }
+}
+
 const SELECT_PLACE: &str =
     "SELECT id, name, walk_minutes, services, served_restriction_ids FROM place";
 
@@ -147,6 +197,66 @@ fn place_from_row(row: PlaceRow) -> Result<Place, StoreError> {
 }
 
 impl PlaceStore for D1Places {
+    async fn list_open_nominations(&self) -> Result<Vec<Nomination>, StoreError> {
+        let rows: Vec<NominationRow> = self
+            .0
+            .prepare(format!("{SELECT_NOMINATION} WHERE status = 'open'"))
+            .all()
+            .await
+            .map_err(store_error)?
+            .results()
+            .map_err(store_error)?;
+        rows.into_iter().map(nomination_from_row).collect()
+    }
+
+    async fn add_nomination(&self, nomination: &Nomination) -> Result<bool, StoreError> {
+        let inserted: Option<RestrictionIdRow> = self
+            .0
+            .prepare(
+                "INSERT INTO nomination (id, place_id, nominator_id, status) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (place_id, nominator_id) WHERE status = 'open' DO NOTHING \
+                 RETURNING id AS restriction_id",
+            )
+            .bind(&[
+                JsValue::from_str(nomination.id().as_str()),
+                JsValue::from_str(nomination.place_id().as_str()),
+                JsValue::from_str(nomination.nominator_id()),
+                JsValue::from_str(nomination_status(nomination.status())),
+            ])
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        Ok(inserted.is_some())
+    }
+
+    async fn find_nomination(&self, id: &NominationId) -> Result<Option<Nomination>, StoreError> {
+        let row: Option<NominationRow> = self
+            .0
+            .prepare(format!("{SELECT_NOMINATION} WHERE id = ?1"))
+            .bind(&[JsValue::from_str(id.as_str())])
+            .map_err(store_error)?
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        row.map(nomination_from_row).transpose()
+    }
+
+    async fn save_nomination(&self, nomination: &Nomination) -> Result<(), StoreError> {
+        self.0
+            .prepare("UPDATE nomination SET status = ?2 WHERE id = ?1")
+            .bind(&[
+                JsValue::from_str(nomination.id().as_str()),
+                JsValue::from_str(nomination_status(nomination.status())),
+            ])
+            .map_err(store_error)?
+            .run()
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
+
     async fn list_restrictions(&self) -> Result<Vec<Restriction>, StoreError> {
         let rows: Vec<RestrictionRow> = self
             .0
@@ -318,6 +428,7 @@ fn method(method: worker::Method) -> Method {
         worker::Method::Get => Method::Get,
         worker::Method::Post => Method::Post,
         worker::Method::Put => Method::Put,
+        worker::Method::Delete => Method::Delete,
         _ => Method::Other,
     }
 }

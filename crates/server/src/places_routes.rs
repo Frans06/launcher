@@ -1,14 +1,15 @@
-//! Routes for the shared Restriction list, members' own Restrictions and Places.
+//! Routes for the shared Restriction list, members' own Restrictions, Places and Nominations.
 
 use std::collections::BTreeSet;
 
 use luncher_api as api;
 use luncher_api::ErrorCode;
+use luncher_core::nominations::{Nomination, NominationError, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId, Service};
 
 use crate::application::{
-    Application, Method, Request, Response, error, internal_error, json, not_found_empty,
-    parse_body,
+    Application, Method, Request, Response, error, internal_error, json, no_content,
+    not_found_empty, parse_body,
 };
 use crate::ports::{Account, AccountStore, Clock, IdGen, PasswordHasher, PlaceStore, StoreError};
 
@@ -21,6 +22,7 @@ where
     S: PlaceStore,
 {
     /// Answers an authenticated request to `/v1/restrictions`, `/v1/members/{id}/restrictions`,
+    /// `/v1/nominations`, `/v1/nominations/{id}`,
     /// `/v1/places` or `/v1/places/{id}`. `segments` is the path split on `/`.
     pub(crate) async fn places_route(
         &self,
@@ -41,6 +43,11 @@ where
             (Method::Get, ["v1", "places"]) => self.list_places().await,
             (Method::Post, ["v1", "places"]) => self.add_place(request).await,
             (Method::Put, ["v1", "places", place_id]) => self.edit_place(request, place_id).await,
+            (Method::Get, ["v1", "nominations"]) => self.list_nominations().await,
+            (Method::Post, ["v1", "nominations"]) => self.nominate(request, account).await,
+            (Method::Delete, ["v1", "nominations", nomination_id]) => {
+                self.withdraw_nomination(account, nomination_id).await
+            }
             _ => return not_found_empty(),
         };
         result.unwrap_or_else(|response| response)
@@ -166,6 +173,122 @@ where
         Place::new(id, &input.name, input.walk_minutes, services, served).map_err(|_| {
             bad_request("a Place needs a name, a Service and a Walk time of at most 120 minutes")
         })
+    }
+
+    async fn list_nominations(&self) -> Result<Response, Response> {
+        let nominations = self
+            .ports
+            .places
+            .list_open_nominations()
+            .await
+            .map_err(store)?;
+        let mut body = self.nominations_to_wire(&nominations).await?;
+        body.sort_by_key(|nomination| {
+            (
+                nomination.place_name.to_lowercase(),
+                nomination.nominator_name.to_lowercase(),
+            )
+        });
+        Ok(json(200, &body))
+    }
+
+    async fn nominate(&self, request: &Request, account: &Account) -> Result<Response, Response> {
+        let body: api::CreateNominationRequest = parse_body(request)?;
+        let place_id = PlaceId::new(body.place_id);
+        if self
+            .ports
+            .places
+            .find_place(&place_id)
+            .await
+            .map_err(store)?
+            .is_none()
+        {
+            return Err(bad_request("there is no Place with this id"));
+        }
+        let id = NominationId::new(self.ports.ids.new_id());
+        let nomination = Nomination::open(id, place_id, account.id.clone());
+        if !self
+            .ports
+            .places
+            .add_nomination(&nomination)
+            .await
+            .map_err(store)?
+        {
+            return Err(error(
+                409,
+                ErrorCode::Conflict,
+                "You already nominated this Place.",
+            ));
+        }
+        let mut body = self.nominations_to_wire(&[nomination]).await?;
+        Ok(json(201, &body.remove(0)))
+    }
+
+    async fn withdraw_nomination(
+        &self,
+        account: &Account,
+        nomination_id: &str,
+    ) -> Result<Response, Response> {
+        let not_found = || {
+            error(
+                404,
+                ErrorCode::NotFound,
+                "There is no open Nomination with this id.",
+            )
+        };
+        let nomination = self
+            .ports
+            .places
+            .find_nomination(&NominationId::new(nomination_id))
+            .await
+            .map_err(store)?
+            .ok_or_else(not_found)?;
+        let withdrawn = nomination
+            .withdraw(&account.id)
+            .map_err(|refusal| match refusal {
+                NominationError::NotNominator => error(
+                    403,
+                    ErrorCode::Forbidden,
+                    "You can withdraw only your own Nominations.",
+                ),
+                NominationError::NotOpen => not_found(),
+            })?;
+        self.ports
+            .places
+            .save_nomination(&withdrawn)
+            .await
+            .map_err(store)?;
+        Ok(no_content())
+    }
+
+    /// `nominations` with their Place and nominator names. A Place or account that is gone
+    /// shows its id as the name.
+    async fn nominations_to_wire(
+        &self,
+        nominations: &[Nomination],
+    ) -> Result<Vec<api::Nomination>, Response> {
+        let places = self.ports.places.list_places().await.map_err(store)?;
+        let accounts = self.ports.accounts.list_accounts().await.map_err(store)?;
+        Ok(nominations
+            .iter()
+            .map(|nomination| {
+                let place_name = places
+                    .iter()
+                    .find(|place| place.id() == nomination.place_id())
+                    .map_or(nomination.place_id().as_str(), Place::name);
+                let nominator_name = accounts
+                    .iter()
+                    .find(|account| account.id == nomination.nominator_id())
+                    .map_or(nomination.nominator_id(), |account| account.name.as_str());
+                api::Nomination {
+                    id: nomination.id().as_str().to_owned(),
+                    place_id: nomination.place_id().as_str().to_owned(),
+                    place_name: place_name.to_owned(),
+                    nominator_id: nomination.nominator_id().to_owned(),
+                    nominator_name: nominator_name.to_owned(),
+                }
+            })
+            .collect())
     }
 
     async fn require_known_restrictions(

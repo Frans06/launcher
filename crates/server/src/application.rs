@@ -15,6 +15,7 @@ pub enum Method {
     Get,
     Post,
     Put,
+    Delete,
     Other,
 }
 
@@ -101,7 +102,9 @@ where
             ["v1", "restrictions"]
             | ["v1", "places"]
             | ["v1", "places", _]
-            | ["v1", "members", _, "restrictions"] => {
+            | ["v1", "members", _, "restrictions"]
+            | ["v1", "nominations"]
+            | ["v1", "nominations", _] => {
                 let account = match self.authenticate(request).await {
                     Ok(account) => account,
                     Err(response) => return response,
@@ -214,6 +217,13 @@ pub(crate) fn parse_body<T: serde::de::DeserializeOwned>(request: &Request) -> R
                 "the body is not valid for this route",
             )
         })
+}
+
+pub(crate) fn no_content() -> Response {
+    Response {
+        status: 204,
+        body: None,
+    }
 }
 
 pub(crate) fn not_found_empty() -> Response {

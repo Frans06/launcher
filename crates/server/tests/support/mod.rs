@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use luncher_api::{ErrorBody, ErrorCode, SignInResponse, fixture};
 use luncher_core::Timestamp;
+use luncher_core::nominations::{Nomination, NominationId};
 use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use luncher_server::application::{Application, Method, Ports, Request, Response};
 use luncher_server::ports::{
@@ -51,6 +52,13 @@ impl AccountStore for FakeAccounts {
     async fn find_by_id(&self, id: &str) -> Result<Option<Account>, StoreError> {
         self.find(|account| account.id == id)
     }
+
+    async fn list_accounts(&self) -> Result<Vec<Account>, StoreError> {
+        if self.failing.get() {
+            return Err(StoreError("store down".to_owned()));
+        }
+        Ok(self.accounts.borrow().clone())
+    }
 }
 
 impl FakeAccounts {
@@ -86,6 +94,7 @@ pub struct FakePlaces {
     pub restrictions: Rc<RefCell<Vec<Restriction>>>,
     pub member_restrictions: Rc<RefCell<Vec<(String, Vec<RestrictionId>)>>>,
     pub places: Rc<RefCell<Vec<Place>>>,
+    pub nominations: Rc<RefCell<Vec<Nomination>>>,
     pub failing: Rc<Cell<bool>>,
 }
 
@@ -100,6 +109,49 @@ impl FakePlaces {
 }
 
 impl PlaceStore for FakePlaces {
+    async fn list_open_nominations(&self) -> Result<Vec<Nomination>, StoreError> {
+        self.check()?;
+        Ok(self
+            .nominations
+            .borrow()
+            .iter()
+            .filter(|nomination| nomination.is_open())
+            .cloned()
+            .collect())
+    }
+
+    async fn add_nomination(&self, nomination: &Nomination) -> Result<bool, StoreError> {
+        self.check()?;
+        let mut nominations = self.nominations.borrow_mut();
+        let taken = nominations.iter().any(|other| {
+            other.is_open()
+                && other.place_id() == nomination.place_id()
+                && other.nominator_id() == nomination.nominator_id()
+        });
+        if !taken {
+            nominations.push(nomination.clone());
+        }
+        Ok(!taken)
+    }
+
+    async fn find_nomination(&self, id: &NominationId) -> Result<Option<Nomination>, StoreError> {
+        self.check()?;
+        Ok(self
+            .nominations
+            .borrow()
+            .iter()
+            .find(|nomination| nomination.id() == id)
+            .cloned())
+    }
+
+    async fn save_nomination(&self, nomination: &Nomination) -> Result<(), StoreError> {
+        self.check()?;
+        let mut nominations = self.nominations.borrow_mut();
+        nominations.retain(|other| other.id() != nomination.id());
+        nominations.push(nomination.clone());
+        Ok(())
+    }
+
     async fn list_restrictions(&self) -> Result<Vec<Restriction>, StoreError> {
         self.check()?;
         Ok(self.restrictions.borrow().clone())
@@ -239,6 +291,13 @@ impl World {
             password_changed_at: Timestamp::from_unix_millis(NOW_MS - 30 * DAY_MS),
         });
         world
+    }
+
+    /// A session token for Bob; needs [`World::with_ada_and_bob`].
+    pub fn bob_token(&self) -> String {
+        let response = self.sign_in(r#"{"email":"bob@example.test","password":"bob's password"}"#);
+        assert_eq!(response.status, 200, "sign-in failed: {:?}", response.body);
+        parse::<SignInResponse>(&response).token
     }
 
     /// A session token for Ada.

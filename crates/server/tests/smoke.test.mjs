@@ -192,3 +192,30 @@ test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => 
   assert.equal(edited.status, 200);
   assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...edit }]);
 });
+
+test("Nominations persist in D1 and only open ones are listed", { timeout: 600_000 }, async () => {
+  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const call = (method, path, body) =>
+    fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const input = { name: "Deli", walk_minutes: 3, services: ["takeaway"], served_restriction_ids: [] };
+  const place = await (await call("POST", "/v1/places", input)).json();
+
+  const created = await call("POST", "/v1/nominations", { place_id: place.id });
+  assert.equal(created.status, 201);
+  const nomination = await created.json();
+  assert.deepEqual(nomination, {
+    id: nomination.id, place_id: place.id, place_name: "Deli",
+    nominator_id: session.member.id, nominator_name: "Ada",
+  });
+  assert.equal((await call("POST", "/v1/nominations", { place_id: place.id })).status, 409);
+  assert.deepEqual(await (await call("GET", "/v1/nominations")).json(), [nomination]);
+
+  const withdrawn = await call("DELETE", `/v1/nominations/${nomination.id}`);
+  assert.equal(withdrawn.status, 204);
+  assert.deepEqual(await (await call("GET", "/v1/nominations")).json(), []);
+  assert.equal((await call("POST", "/v1/nominations", { place_id: place.id })).status, 201);
+});

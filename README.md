@@ -14,6 +14,16 @@ Each day, anyone can start a **Lunch**. Team members join as **Attendees**, and 
 
 ## Development
 
+Quick start (needs [just](https://github.com/casey/just)):
+
+```sh
+just setup   # check tools, install dependencies, create .dev.vars and the local D1
+just seed    # create dev@example.test and print its password
+just dev     # start the Worker (8787), the frontend (3000) and the tray app
+```
+
+Run `just` to list all commands. The manual steps follow.
+
 Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` once. The Wrangler build command installs `worker-build` into `~/.cargo/bin`, which must be on `PATH`.
 
 - `cargo test --workspace`: all native tests.

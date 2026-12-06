@@ -1,6 +1,7 @@
 # 01: Walking skeleton
 
 Status: ready-for-agent
+Closed: 2026-12-06
 
 **What to build:** A Cargo workspace with the crates `core`, `api`, `server`, `app` and `admin` (ADR 0003). The `server` Worker runs in `wrangler dev` with a local D1 and answers a health route. The Tauri tray app starts at login, lives in the tray, opens its window from the tray icon and shows whether the server is reachable. `core` builds for native and `wasm32`. The `app` frontend is generated with `bunx create-tauri-ui@latest` (Vite + React, TypeScript, Tailwind, shadcn/ui) and shows the server status that the Rust side gets through a Tauri `invoke`. CI runs `cargo test --workspace` and builds `server` for `wasm32`. The `server` application layer takes its ports (`Clock`, `IdGen`, …) by injection from the start.
 
@@ -33,3 +34,4 @@ Status: ready-for-agent
   - S9: no automated test for the login item registration branch (dev builds skip it; an error does not stop startup). Reason: manual QA covers autostart (scenario N4: start an embedded release build, check that `~/Library/LaunchAgents/Luncher.plist` names it, check that a dev run leaves it unchanged, and check that a read-only plist still lets the app start).
   - SP4, A7: fixed in d58cfed (README note on clearing a stale dev login item; the comment says registration errors go to stderr).
 - 2026-12-05: Manual QA on macOS by the user, all passed: S17 (the window gets the server status through `invoke`), S21 (starts at login), S22 (tray icon, menu, close hides the window), S23 (live Reachable/Unreachable), N1 (polls only while the window is visible), N2 (focus refreshes), N3 ('d' does not toggle the theme), N4 (the login item points at the current binary). CI run 47522503738 on PR #1 passed all three jobs.
+- 2026-12-06: Closed. PR #1 merged into `main` (6c76a17).

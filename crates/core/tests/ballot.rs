@@ -38,6 +38,8 @@ fn lunch(format: Format, attendees: &[(&str, Option<i64>)]) -> Lunch {
             .iter()
             .map(|(id, limit)| Attendee::new(*id, limit.map(at)))
             .collect(),
+
+        votes: Vec::new(),
     })
 }
 

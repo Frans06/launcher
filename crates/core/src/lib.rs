@@ -5,6 +5,7 @@ pub mod ballot;
 pub mod lunch;
 pub mod nominations;
 pub mod places;
+pub mod voting;
 
 /// A point in time, in milliseconds since the Unix epoch (UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

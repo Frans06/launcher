@@ -588,6 +588,7 @@ impl LunchStore for D1Lunches {
                     )
                 })
                 .collect(),
+            votes: Vec::new(),
         })))
     }
 

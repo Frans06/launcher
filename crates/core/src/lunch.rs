@@ -3,7 +3,10 @@
 //! [`apply_command`] is the one way to change a Lunch: a command and the current time go
 //! in, the new Lunch or a [`DomainError`] comes out.
 
+use std::collections::BTreeSet;
+
 use crate::Timestamp;
+use crate::places::PlaceId;
 
 /// A calendar day as `YYYY-MM-DD`, in the team's local time. A team has at most one
 /// Lunch per day.
@@ -85,6 +88,31 @@ impl Attendee {
     }
 }
 
+/// An Attendee's approval Vote: the Places they would go to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vote {
+    member_id: String,
+    approved: BTreeSet<PlaceId>,
+}
+
+impl Vote {
+    pub fn new(member_id: impl Into<String>, approved: BTreeSet<PlaceId>) -> Self {
+        Self {
+            member_id: member_id.into(),
+            approved,
+        }
+    }
+
+    pub fn member_id(&self) -> &str {
+        &self.member_id
+    }
+
+    /// May name Places that are not Candidates; those approvals do not count.
+    pub fn approved(&self) -> &BTreeSet<PlaceId> {
+        &self.approved
+    }
+}
+
 /// Every field of a [`Lunch`], for storage. [`Lunch::restore`] rebuilds the Lunch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LunchRecord {
@@ -96,6 +124,8 @@ pub struct LunchRecord {
     pub status: LunchStatus,
     /// In the order they joined.
     pub attendees: Vec<Attendee>,
+    /// One per voter, in the order of their first Vote.
+    pub votes: Vec<Vote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +178,18 @@ impl Lunch {
             .iter()
             .any(|attendee| attendee.member_id == member_id)
     }
+
+    /// One per voter, in the order of their first Vote.
+    pub fn votes(&self) -> &[Vote] {
+        &self.record.votes
+    }
+
+    pub fn vote_of(&self, member_id: &str) -> Option<&Vote> {
+        self.record
+            .votes
+            .iter()
+            .find(|vote| vote.member_id == member_id)
+    }
 }
 
 /// A change to the day's Lunch.
@@ -170,6 +212,12 @@ pub enum Command {
     SetTimeLimit {
         member_id: String,
         time_limit: Option<Timestamp>,
+    },
+    /// Replaces the member's earlier Vote. A first Vote makes the member an Attendee and
+    /// locks the Format.
+    CastVote {
+        member_id: String,
+        approved_place_ids: BTreeSet<PlaceId>,
     },
 }
 
@@ -216,6 +264,7 @@ pub fn apply_command(
                 format_locked: false,
                 status: LunchStatus::Open,
                 attendees: Vec::new(),
+                votes: Vec::new(),
             }));
         }
         (Some(_), Command::StartLunch { .. }) => return Err(DomainError::AlreadyStarted),
@@ -252,6 +301,26 @@ pub fn apply_command(
                 .find(|attendee| attendee.member_id == member_id)
                 .ok_or(DomainError::NotAttendee)?;
             attendee.time_limit = time_limit;
+        }
+        Command::CastVote {
+            member_id,
+            approved_place_ids,
+        } => {
+            if !lunch.is_attendee(&member_id) {
+                record
+                    .attendees
+                    .push(Attendee::new(member_id.clone(), None));
+            }
+            record.format_locked = true;
+            let vote = Vote::new(member_id, approved_place_ids);
+            match record
+                .votes
+                .iter_mut()
+                .find(|earlier| earlier.member_id == vote.member_id)
+            {
+                Some(earlier) => *earlier = vote,
+                None => record.votes.push(vote),
+            }
         }
     }
     Ok(Lunch::restore(record))

@@ -85,6 +85,26 @@ pub struct Place {
     pub served_restriction_ids: Vec<String>,
 }
 
+/// An open Nomination, with the names a member needs to read it. `GET /v1/nominations`
+/// returns the open ones, sorted by Place name, then nominator name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Nomination {
+    pub id: String,
+    pub place_id: String,
+    pub place_name: String,
+    /// The member who made it; only they can withdraw it.
+    pub nominator_id: String,
+    pub nominator_name: String,
+}
+
+/// Body of `POST /v1/nominations`, which answers 201 with the new [`Nomination`]. The
+/// nominator is always the signed-in member. `DELETE /v1/nominations/{nomination_id}`
+/// withdraws a Nomination and answers 204 with no body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateNominationRequest {
+    pub place_id: String,
+}
+
 /// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
 /// both with the resulting [`Place`]. A Place needs a name and at least one Service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +170,14 @@ pub fn fixture(name: &str) -> &'static str {
         "place_input.json" => include_str!("../fixtures/place_input.json"),
         "place_response.json" => include_str!("../fixtures/place_response.json"),
         "places_response.json" => include_str!("../fixtures/places_response.json"),
+        "create_nomination_request.json" => {
+            include_str!("../fixtures/create_nomination_request.json")
+        }
+        "nomination_response.json" => include_str!("../fixtures/nomination_response.json"),
+        "nominations_response.json" => include_str!("../fixtures/nominations_response.json"),
+        "error_forbidden_nomination.json" => {
+            include_str!("../fixtures/error_forbidden_nomination.json")
+        }
         _ => panic!("no api fixture named {name}"),
     }
 }

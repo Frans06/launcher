@@ -1,8 +1,9 @@
 //! Every fixture deserializes into its wire type and serializes back to the same JSON.
 
 use luncher_api::{
-    CreateRestrictionRequest, ErrorBody, ErrorCode, HealthResponse, Member, MemberRestrictions,
-    Place, PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
+    CreateNominationRequest, CreateRestrictionRequest, ErrorBody, ErrorCode, HealthResponse,
+    Member, MemberRestrictions, Nomination, Place, PlaceInput, Restriction, Service, SignInRequest,
+    SignInResponse, fixture,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -73,6 +74,7 @@ fn place_fixtures_round_trip() {
 fn new_error_fixtures_round_trip() {
     for (name, code) in [
         ("error_forbidden.json", ErrorCode::Forbidden),
+        ("error_forbidden_nomination.json", ErrorCode::Forbidden),
         ("error_not_found.json", ErrorCode::NotFound),
         ("error_conflict.json", ErrorCode::Conflict),
     ] {
@@ -94,4 +96,11 @@ fn every_service_has_a_snake_case_name() {
         names,
         serde_json::json!(["dine_in", "takeaway", "delivery"])
     );
+}
+
+#[test]
+fn nomination_fixtures_round_trip() {
+    round_trips::<CreateNominationRequest>("create_nomination_request.json");
+    round_trips::<Nomination>("nomination_response.json");
+    round_trips::<Vec<Nomination>>("nominations_response.json");
 }

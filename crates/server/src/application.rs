@@ -36,6 +36,11 @@ pub struct Response {
 /// Shortest session key the application accepts, in bytes.
 pub const MIN_SESSION_KEY_LEN: usize = 32;
 
+/// Whether `key` is long enough to sign session tokens.
+pub fn is_valid_session_key(key: &[u8]) -> bool {
+    key.len() >= MIN_SESSION_KEY_LEN
+}
+
 /// Largest sign-in body the application reads, in bytes.
 pub const MAX_SIGN_IN_BODY_LEN: usize = 4096;
 
@@ -143,7 +148,7 @@ impl<C: Clock, I: IdGen, A: AccountStore, P: PasswordHasher> Application<C, I, A
 
     fn session_key(&self) -> Option<&[u8]> {
         let key = self.ports.session_key.as_slice();
-        (key.len() >= MIN_SESSION_KEY_LEN).then_some(key)
+        is_valid_session_key(key).then_some(key)
     }
 
     fn health(&self) -> Response {

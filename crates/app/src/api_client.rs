@@ -58,7 +58,9 @@ pub enum ApiError {
     Unauthorized,
     /// No answer from the server. Carries the transport error.
     Unreachable(String),
-    /// The server answered with another error or an unexpected body.
+    /// The server refused the request and said why. Carries the server's message.
+    Rejected(String),
+    /// The server answered with an error it did not explain, or an unexpected body.
     Server(String),
 }
 
@@ -80,7 +82,7 @@ pub fn parse_response<T: serde::de::DeserializeOwned>(
             code: ErrorCode::Unauthorized,
             ..
         }) => Err(ApiError::Unauthorized),
-        Ok(ErrorBody { message, .. }) => Err(ApiError::Server(message)),
+        Ok(ErrorBody { message, .. }) => Err(ApiError::Rejected(message)),
         Err(_) => Err(ApiError::Server(format!("HTTP {status}"))),
     }
 }
@@ -91,6 +93,7 @@ impl std::fmt::Display for ApiError {
             ApiError::InvalidCredentials => f.write_str("Email or password is wrong."),
             ApiError::Unauthorized => f.write_str("Your session has ended. Sign in again."),
             ApiError::Unreachable(reason) => write!(f, "Cannot reach the server: {reason}"),
+            ApiError::Rejected(message) => f.write_str(message),
             ApiError::Server(message) => write!(f, "The server could not answer: {message}"),
         }
     }
@@ -241,10 +244,20 @@ mod tests {
 
             assert_eq!(
                 response,
-                Err(ApiError::Server("the server could not answer".to_owned())),
+                Err(ApiError::Rejected("the server could not answer".to_owned())),
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn a_rejection_shows_only_the_server_message() {
+        let response = parse_response::<Member>(409, fixture("error_conflict.json"));
+
+        assert_eq!(
+            response.unwrap_err().to_string(),
+            "A Restriction with this name already exists."
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ Run `just` to list all commands. The manual steps follow.
 Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` once. The Wrangler build command installs `worker-build` into `~/.cargo/bin`, which must be on `PATH`.
 
 - `cargo test --workspace`: all native tests.
-- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, and that Restrictions and Places persist in D1.
+- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, and that Restrictions, Places and Nominations persist in D1.
 - Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes, sign-in and every protected route answer 500; `/health` still answers.
 - Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
 - Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
@@ -51,6 +51,8 @@ The app keeps the session in the OS keychain (service `com.gadventures.luncher`)
 ## Places and Restrictions
 
 Any signed-in member adds and edits Places (name, one-way Walk time of at most 120 minutes, at least one Service, and the Restrictions it serves) and adds Restrictions to the shared list. Each member chooses only their own Restrictions. A Place serves only the Restrictions marked on it; a Restriction added later counts as not served until someone marks it. Restrictions cannot be renamed or removed yet.
+
+A member nominates a Place from the Nominations tab. A Nomination is not tied to a day: it stays open, and on the ballot of each eligible Lunch, until its Place wins a Lunch or the nominator withdraws it. Only the nominator can withdraw it, and a member has at most one open Nomination of a Place.
 
 After pulling new migrations, apply them to your local D1 with `npx wrangler d1 migrations apply DB --local` in `crates/server`.
 

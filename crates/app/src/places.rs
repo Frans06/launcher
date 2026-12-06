@@ -1,7 +1,10 @@
-//! Places, the shared Restriction list and the member's own Restrictions, called with the
-//! session token from the keychain.
+//! Places, Nominations, the shared Restriction list and the member's own Restrictions,
+//! called with the session token from the keychain.
 
-use luncher_api::{CreateRestrictionRequest, MemberRestrictions, Place, PlaceInput, Restriction};
+use luncher_api::{
+    CreateNominationRequest, CreateRestrictionRequest, MemberRestrictions, Nomination, Place,
+    PlaceInput, Restriction,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -131,6 +134,47 @@ pub async fn edit_place(
     call(store, client, HttpMethod::Put, path, Some(input)).await
 }
 
+pub async fn list_nominations(
+    store: &(impl SessionStore + ?Sized),
+    client: &(impl ApiClient + ?Sized),
+) -> Result<Vec<Nomination>, CommandError> {
+    call(
+        store,
+        client,
+        HttpMethod::Get,
+        |_| "/v1/nominations".to_owned(),
+        None::<()>,
+    )
+    .await
+}
+
+/// Nominates `place_id` as the signed-in member.
+pub async fn nominate(
+    store: &(impl SessionStore + ?Sized),
+    client: &(impl ApiClient + ?Sized),
+    place_id: String,
+) -> Result<Nomination, CommandError> {
+    let body = CreateNominationRequest { place_id };
+    call(
+        store,
+        client,
+        HttpMethod::Post,
+        |_| "/v1/nominations".to_owned(),
+        Some(body),
+    )
+    .await
+}
+
+/// Withdraws the signed-in member's Nomination `nomination_id`.
+pub async fn withdraw_nomination(
+    store: &(impl SessionStore + ?Sized),
+    client: &(impl ApiClient + ?Sized),
+    nomination_id: String,
+) -> Result<(), CommandError> {
+    let path = |_: &StoredSession| format!("/v1/nominations/{}", encode_segment(&nomination_id));
+    call(store, client, HttpMethod::Delete, path, None::<()>).await
+}
+
 fn member_restrictions_path(session: &StoredSession) -> String {
     format!(
         "/v1/members/{}/restrictions",
@@ -174,7 +218,10 @@ async fn call<T: DeserializeOwned>(
     let result = client
         .send(method, path(&session), session.token, body)
         .await
-        .and_then(|(status, body)| parse_response(status, &body));
+        .and_then(|(status, body)| {
+            let body = if status == 204 { "null" } else { body.as_str() };
+            parse_response(status, body)
+        });
     match result {
         Ok(value) => Ok(value),
         Err(ApiError::Unauthorized) => {
@@ -296,6 +343,41 @@ mod tests {
             error.message
         );
         assert_eq!(store.stored(), Some(session()));
+    }
+
+    #[test]
+    fn a_nomination_is_made_with_the_place_id_only() {
+        let store = FakeSessionStore::holding(session());
+        let client = answering(201, fixture("nomination_response.json"));
+
+        let nomination =
+            block_on(nominate(&store, &client, "place-green-bowl".to_owned())).unwrap();
+
+        let expected: Nomination =
+            serde_json::from_str(fixture("nomination_response.json")).unwrap();
+        assert_eq!(nomination, expected);
+        assert_eq!(
+            client.calls(),
+            [r#"send POST /v1/nominations stored-token {"place_id":"place-green-bowl"}"#]
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_accepts_an_empty_answer() {
+        let store = FakeSessionStore::holding(session());
+        let client = answering(204, "");
+
+        block_on(withdraw_nomination(
+            &store,
+            &client,
+            "nomination-1".to_owned(),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            client.calls(),
+            ["send DELETE /v1/nominations/nomination-1 stored-token -"]
+        );
     }
 
     #[test]

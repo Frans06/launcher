@@ -41,6 +41,7 @@ pub enum HttpMethod {
     Get,
     Post,
     Put,
+    Delete,
 }
 
 /// How long the app waits for any server answer.
@@ -168,6 +169,7 @@ impl ApiClient for HttpApiClient {
                 HttpMethod::Get => self.http.get(url),
                 HttpMethod::Post => self.http.post(url),
                 HttpMethod::Put => self.http.put(url),
+                HttpMethod::Delete => self.http.delete(url),
             }
             .bearer_auth(token)
             .timeout(TIMEOUT);

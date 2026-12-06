@@ -24,6 +24,15 @@ export type Place = {
 /** Mirrors `PlaceInput` from the `api` crate. */
 export type PlaceInput = Omit<Place, "id">
 
+/** Mirrors `Nomination` from the `api` crate. */
+export type Nomination = {
+  id: string
+  place_id: string
+  place_name: string
+  nominator_id: string
+  nominator_name: string
+}
+
 /** Mirrors `MemberRestrictions` from the `api` crate. */
 export type MemberRestrictions = { restriction_ids: string[] }
 

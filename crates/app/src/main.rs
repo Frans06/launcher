@@ -1,6 +1,6 @@
 //! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
 //! tray icon. The window shows the sign-in screen until the member signs in, then the
-//! Places and My Restrictions screens and whether the server is reachable. The session is
+//! Places, Nominations and My Restrictions screens and whether the server is reachable. The session is
 //! kept in the OS keychain.
 //!
 //! `LUNCHER_SERVER_URL` sets the server base URL; the default is the `wrangler dev`
@@ -14,7 +14,7 @@ mod fakes;
 mod places;
 mod session;
 
-use luncher_api::{MemberRestrictions, Place, PlaceInput, Restriction};
+use luncher_api::{MemberRestrictions, Nomination, Place, PlaceInput, Restriction};
 use places::CommandError;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -173,6 +173,37 @@ async fn edit_place(
     .await
 }
 
+#[tauri::command]
+async fn list_nominations(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Vec<Nomination>, CommandError> {
+    places::list_nominations(store.inner().as_ref(), client.inner().as_ref()).await
+}
+
+#[tauri::command]
+async fn nominate(
+    place_id: String,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<Nomination, CommandError> {
+    places::nominate(store.inner().as_ref(), client.inner().as_ref(), place_id).await
+}
+
+#[tauri::command]
+async fn withdraw_nomination(
+    nomination_id: String,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<(), CommandError> {
+    places::withdraw_nomination(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        nomination_id,
+    )
+    .await
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -203,7 +234,10 @@ fn main() {
             set_my_restrictions,
             list_places,
             add_place,
-            edit_place
+            edit_place,
+            list_nominations,
+            nominate,
+            withdraw_nomination
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

@@ -1,5 +1,6 @@
 import { useState } from "react"
 
+import { NominationsScreen } from "@/components/nominations-screen"
 import { PlacesScreen } from "@/components/places-screen"
 import { RestrictionsScreen } from "@/components/restrictions-screen"
 import { SignInForm } from "@/components/sign-in-form"
@@ -99,11 +100,18 @@ export function App() {
           <Tabs defaultValue="places" className="w-full">
             <TabsList>
               <TabsTrigger value="places">Places</TabsTrigger>
+              <TabsTrigger value="nominations">Nominations</TabsTrigger>
               <TabsTrigger value="restrictions">My Restrictions</TabsTrigger>
               <TabsTrigger value="server">Server</TabsTrigger>
             </TabsList>
             <TabsContent value="places">
               <PlacesScreen onSignedOut={signedOut} />
+            </TabsContent>
+            <TabsContent value="nominations">
+              <NominationsScreen
+                member={state.member}
+                onSignedOut={signedOut}
+              />
             </TabsContent>
             <TabsContent value="restrictions">
               <RestrictionsScreen onSignedOut={signedOut} />

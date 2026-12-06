@@ -54,10 +54,15 @@ export function BallotSection({
   const [ballot, setBallot] = useState<Ballot | null>(null)
   const [maxWalk, setMaxWalk] = useState("")
   const [error, setError] = useState<string | null>(null)
+  // The Vote last sent, until the next ballot load replaces it; the next tick builds on it.
+  const [sent, setSent] = useState<string[] | null>(null)
 
   const max = /^\d+$/.test(maxWalk) ? Number(maxWalk) : null
   const open = lunch.status === "open"
-  const mine = ballot?.my_approved_place_ids ?? []
+  const mine = sent ?? ballot?.my_approved_place_ids ?? []
+  const attending = lunch.attendees.some(
+    (attendee) => attendee.member_id === member.id
+  )
   const filterInvalid = maxWalk !== "" && max === null
 
   useEffect(() => {
@@ -67,6 +72,7 @@ export function BallotSection({
         .then((loaded) => {
           if (!active) return
           setBallot(loaded)
+          setSent(null)
           setError(null)
         })
         .catch((failure) => {
@@ -106,7 +112,8 @@ export function BallotSection({
       </div>
       {open && (ballot?.candidates.length ?? 0) > 0 && (
         <p className="text-sm text-muted-foreground">
-          Tick every Place you are happy with. Voting makes you an Attendee.
+          Tick every Place you are happy with.
+          {!attending && " Voting makes you an Attendee."}
         </p>
       )}
       {filterInvalid && (
@@ -136,11 +143,15 @@ export function BallotSection({
                     aria-label={`Approve ${candidate.place.name}`}
                     checked={mine.includes(candidate.place.id)}
                     disabled={!open || pending}
-                    onCheckedChange={(checked) =>
-                      onVote(
-                        withApproval(mine, candidate.place.id, checked === true)
+                    onCheckedChange={(checked) => {
+                      const next = withApproval(
+                        mine,
+                        candidate.place.id,
+                        checked === true
                       )
-                    }
+                      setSent(next)
+                      onVote(next)
+                    }}
                   />
                   <Label htmlFor={boxId} className="truncate font-medium">
                     {candidate.place.name}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { listen } from "@tauri-apps/api/event"
 
+import { BallotSection } from "@/components/ballot-section"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -287,6 +288,11 @@ export function LunchScreen({ member, onSignedOut }: Props) {
               ))}
             </ul>
           </div>
+          <BallotSection
+            lunch={lunch}
+            member={member}
+            onSignedOut={onSignedOut}
+          />
           {open && !me && (
             <Button disabled={pending} onClick={() => send({ type: "join" })}>
               Join

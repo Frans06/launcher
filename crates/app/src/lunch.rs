@@ -1,7 +1,7 @@
 //! Today's Lunch: read it, send it commands, and turn its realtime events into OS
 //! notifications.
 
-use luncher_api::{Format, Lunch, LunchCommand, LunchEvent, LunchResponse};
+use luncher_api::{BallotResponse, Format, Lunch, LunchCommand, LunchEvent, LunchResponse};
 use serde::Serialize;
 
 use crate::api_client::{ApiClient, HttpMethod};
@@ -44,6 +44,23 @@ pub async fn send(
         date,
         lunch: response.lunch,
     })
+}
+
+/// The day's ballot, without Candidates over `max_walk_minutes` when it is given.
+pub async fn ballot(
+    store: &(impl SessionStore + ?Sized),
+    client: &(impl ApiClient + ?Sized),
+    date: String,
+    max_walk_minutes: Option<u32>,
+) -> Result<BallotResponse, CommandError> {
+    let path = |_: &StoredSession| {
+        let path = format!("/v1/lunches/{}/ballot", encode_segment(&date));
+        match max_walk_minutes {
+            Some(max) => format!("{path}?max_walk_minutes={max}"),
+            None => path,
+        }
+    };
+    call(store, client, HttpMethod::Get, path, None::<()>).await
 }
 
 /// The WebSocket URL of the day's events: `server_url` with `http` turned into `ws`.
@@ -161,6 +178,32 @@ mod tests {
             client.calls(),
             [
                 r#"send POST /v1/lunches/2026-12-05/commands stored-token {"type":"start_lunch","format":"eat_out","departure_time_ms":1765010000000}"#
+            ]
+        );
+    }
+
+    #[test]
+    fn the_ballot_passes_the_walk_time_filter_as_a_query() {
+        let store = FakeSessionStore::holding(session());
+        let client = answering(200, fixture("ballot_response.json"));
+
+        let ballot = block_on(ballot(&store, &client, "2026-12-05".to_owned(), Some(10))).unwrap();
+        block_on(super::ballot(
+            &store,
+            &client,
+            "2026-12-05".to_owned(),
+            None,
+        ))
+        .unwrap();
+
+        let expected: BallotResponse =
+            serde_json::from_str(fixture("ballot_response.json")).unwrap();
+        assert_eq!(ballot, expected);
+        assert_eq!(
+            client.calls(),
+            [
+                "send GET /v1/lunches/2026-12-05/ballot?max_walk_minutes=10 stored-token -",
+                "send GET /v1/lunches/2026-12-05/ballot stored-token -",
             ]
         );
     }

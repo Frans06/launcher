@@ -99,6 +99,16 @@ export function timeInputValue(millis: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** Mirrors `Candidate` from the `api` crate. */
+export type Candidate = {
+  place: Place
+  source: "nomination" | "recent_winner"
+  flagged_for: { member_id: string; name: string }[]
+}
+
+/** Mirrors `BallotResponse` from the `api` crate. */
+export type Ballot = { candidates: Candidate[] }
+
 /** Mirrors `MemberRestrictions` from the `api` crate. */
 export type MemberRestrictions = { restriction_ids: string[] }
 

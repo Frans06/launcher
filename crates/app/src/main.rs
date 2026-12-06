@@ -17,7 +17,9 @@ mod realtime;
 mod session;
 
 use lunch::TodayLunch;
-use luncher_api::{LunchCommand, MemberRestrictions, Nomination, Place, PlaceInput, Restriction};
+use luncher_api::{
+    BallotResponse, LunchCommand, MemberRestrictions, Nomination, Place, PlaceInput, Restriction,
+};
 use places::CommandError;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
@@ -221,6 +223,22 @@ async fn today_lunch(
     .await
 }
 
+/// Today's ballot, without Candidates over `max_walk_minutes` when it is given.
+#[tauri::command]
+async fn today_ballot(
+    max_walk_minutes: Option<u32>,
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<BallotResponse, CommandError> {
+    lunch::ballot(
+        store.inner().as_ref(),
+        client.inner().as_ref(),
+        realtime::today(),
+        max_walk_minutes,
+    )
+    .await
+}
+
 /// Sends `command` to today's Lunch.
 #[tauri::command]
 async fn lunch_command(
@@ -273,6 +291,7 @@ fn main() {
             nominate,
             withdraw_nomination,
             today_lunch,
+            today_ballot,
             lunch_command
         ])
         .setup(|app| {

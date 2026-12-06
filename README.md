@@ -54,6 +54,8 @@ Any signed-in member starts today's Lunch from the Lunch tab with a Format (eat 
 
 "Today" is the laptop's local date: the app sends it with every Lunch request, so all team members need the same time zone. Each day's Lunch runs in its own Durable Object (`LunchRoom`, binding `LUNCH`), which applies that day's commands one at a time and sends `lunch_started` and `lunch_changed` to every app connected to `GET /v1/lunches/{date}/events` (a WebSocket that needs the `Authorization` header). The app shows an OS notification when someone else starts the Lunch.
 
+The Lunch tab shows the ballot (`GET /v1/lunches/{date}/ballot`). Candidates are the open Nominations whose Place serves every Attendee's Restrictions and has a Service for the Format (eat out: dine-in; order in: delivery or takeaway). When no Nomination qualifies, the ballot uses the Recent winners: the most recent distinct eligible Places that won a Lunch (Settings `recent_winners_count`, default 5). A Candidate that cannot get an Attendee back by their Time limit is flagged and ranks after the others; it stays votable. The Walk time filter (`?max_walk_minutes=N`) changes only your view. The ballot reloads on every Lunch event, so it changes for everyone when an Attendee joins.
+
 ## Places and Restrictions
 
 Any signed-in member adds and edits Places (name, one-way Walk time of at most 120 minutes, at least one Service, and the Restrictions it serves) and adds Restrictions to the shared list. Each member chooses only their own Restrictions. A Place serves only the Restrictions marked on it; a Restriction added later counts as not served until someone marks it. Restrictions cannot be renamed or removed yet.

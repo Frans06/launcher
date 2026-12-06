@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { Member } from "@/hooks/use-session"
@@ -14,7 +15,15 @@ import {
 
 const REFRESH_MS = 30_000
 
-type Props = { lunch: Lunch; member: Member; onSignedOut: () => void }
+type Props = {
+  lunch: Lunch
+  member: Member
+  /** True while a command is on its way; the approve boxes are disabled. */
+  pending: boolean
+  /** Sends the member's whole Vote: every Place they approve. */
+  onVote: (approvedPlaceIds: string[]) => void
+  onSignedOut: () => void
+}
 
 function serviceLabels(services: string[]): string {
   return services
@@ -25,13 +34,30 @@ function serviceLabels(services: string[]): string {
     .join(", ")
 }
 
-/** Today's ballot in rank order, with a Walk time filter for this member only. */
-export function BallotSection({ lunch, member, onSignedOut }: Props) {
+/** `ids` with `id` added when `approved`, removed otherwise. */
+function withApproval(ids: string[], id: string, approved: boolean): string[] {
+  const rest = ids.filter((other) => other !== id)
+  return approved ? [...rest, id] : rest
+}
+
+/**
+ * Today's ballot in rank order with live approval counts, a box to approve each
+ * Candidate, and a Walk time filter for this member only.
+ */
+export function BallotSection({
+  lunch,
+  member,
+  pending,
+  onVote,
+  onSignedOut,
+}: Props) {
   const [ballot, setBallot] = useState<Ballot | null>(null)
   const [maxWalk, setMaxWalk] = useState("")
   const [error, setError] = useState<string | null>(null)
 
   const max = /^\d+$/.test(maxWalk) ? Number(maxWalk) : null
+  const open = lunch.status === "open"
+  const mine = ballot?.my_approved_place_ids ?? []
   const filterInvalid = maxWalk !== "" && max === null
 
   useEffect(() => {
@@ -78,6 +104,11 @@ export function BallotSection({ lunch, member, onSignedOut }: Props) {
           />
         </div>
       </div>
+      {open && (ballot?.candidates.length ?? 0) > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Tick every Place you are happy with. Voting makes you an Attendee.
+        </p>
+      )}
       {filterInvalid && (
         <p className="text-sm text-muted-foreground">
           Type a whole number of minutes. Showing every Candidate.
@@ -95,15 +126,35 @@ export function BallotSection({ lunch, member, onSignedOut }: Props) {
           const flaggedForMe = candidate.flagged_for.some(
             (attendee) => attendee.member_id === member.id
           )
+          const boxId = `approve-${candidate.place.id}`
           return (
             <li key={candidate.place.id} className="flex flex-col gap-1 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium">
-                  {candidate.place.name}
-                </span>
-                {candidate.source === "recent_winner" && (
-                  <Badge variant="outline">Recent winner</Badge>
-                )}
+                <div className="flex min-w-0 items-center gap-2">
+                  <Checkbox
+                    id={boxId}
+                    aria-label={`Approve ${candidate.place.name}`}
+                    checked={mine.includes(candidate.place.id)}
+                    disabled={!open || pending}
+                    onCheckedChange={(checked) =>
+                      onVote(
+                        withApproval(mine, candidate.place.id, checked === true)
+                      )
+                    }
+                  />
+                  <Label htmlFor={boxId} className="truncate font-medium">
+                    {candidate.place.name}
+                  </Label>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {candidate.source === "recent_winner" && (
+                    <Badge variant="outline">Recent winner</Badge>
+                  )}
+                  <Badge variant="secondary">
+                    {candidate.approvals}{" "}
+                    {candidate.approvals === 1 ? "approval" : "approvals"}
+                  </Badge>
+                </div>
               </div>
               <span className="text-sm text-muted-foreground">
                 {candidate.place.walk_minutes} min walk ·{" "}

@@ -291,6 +291,10 @@ export function LunchScreen({ member, onSignedOut }: Props) {
           <BallotSection
             lunch={lunch}
             member={member}
+            pending={pending}
+            onVote={(approved_place_ids) =>
+              send({ type: "cast_vote", approved_place_ids })
+            }
             onSignedOut={onSignedOut}
           />
           {open && !me && (

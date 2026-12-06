@@ -69,6 +69,7 @@ export type LunchCommand =
   | { type: "set_format"; format: Format }
   | { type: "join" }
   | { type: "set_time_limit"; time_limit_ms: number | null }
+  | { type: "cast_vote"; approved_place_ids: string[] }
 
 /** Mirrors `LunchEvent` from the `api` crate. */
 export type LunchEvent =
@@ -104,10 +105,14 @@ export type Candidate = {
   place: Place
   source: "nomination" | "recent_winner"
   flagged_for: { member_id: string; name: string }[]
+  approvals: number
 }
 
 /** Mirrors `BallotResponse` from the `api` crate. */
-export type Ballot = { candidates: Candidate[] }
+export type Ballot = {
+  candidates: Candidate[]
+  my_approved_place_ids: string[]
+}
 
 /** Mirrors `MemberRestrictions` from the `api` crate. */
 export type MemberRestrictions = { restriction_ids: string[] }

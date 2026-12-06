@@ -1,6 +1,7 @@
 //! Lunch domain core. Pure functions over immutable values; builds for native and `wasm32`.
 //! Callers pass the current time in as a [`Timestamp`]; nothing here reads a clock.
 
+pub mod lunch;
 pub mod nominations;
 pub mod places;
 

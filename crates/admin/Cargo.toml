@@ -17,4 +17,4 @@ serde_json.workspace = true
 getrandom = "0.4.3"
 
 [dev-dependencies]
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "functions"] }

@@ -105,6 +105,93 @@ pub struct CreateNominationRequest {
     pub place_id: String,
 }
 
+/// How the team eats: `eat_out` needs a dine-in Place, `order_in` a delivery or takeaway
+/// Place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    EatOut,
+    OrderIn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LunchStatus {
+    Open,
+    /// Voting closed.
+    Closed,
+}
+
+/// A Team member who joined the Lunch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attendee {
+    pub member_id: String,
+    pub name: String,
+    /// When the Attendee must be back, in milliseconds since the Unix epoch; `null` for none.
+    pub time_limit_ms: Option<i64>,
+}
+
+/// A day's Lunch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lunch {
+    /// The team's local calendar day, `YYYY-MM-DD`.
+    pub date: String,
+    pub format: Format,
+    /// In milliseconds since the Unix epoch.
+    pub departure_time_ms: i64,
+    pub started_by_id: String,
+    pub started_by_name: String,
+    /// True from the first Vote on; the Format can no longer change.
+    pub format_locked: bool,
+    pub status: LunchStatus,
+    /// In the order they joined.
+    pub attendees: Vec<Attendee>,
+}
+
+/// Body of `GET /v1/lunches/{date}` and of a successful
+/// `POST /v1/lunches/{date}/commands`. `lunch` is `null` when nobody started one that day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LunchResponse {
+    pub lunch: Option<Lunch>,
+}
+
+/// Body of `POST /v1/lunches/{date}/commands`. The member is always the signed-in member.
+/// A refused command answers 409 `conflict` (already started, Format locked, voting
+/// closed), 404 `not_found` (no Lunch that day), 403 `forbidden` (not an Attendee) or 400
+/// `bad_request` (a time not in the future, or a Time limit not after the Departure time).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LunchCommand {
+    StartLunch {
+        format: Format,
+        departure_time_ms: i64,
+    },
+    SetFormat {
+        format: Format,
+    },
+    /// Joining again changes nothing.
+    Join,
+    SetTimeLimit {
+        /// `null` clears the Time limit.
+        time_limit_ms: Option<i64>,
+    },
+}
+
+/// A realtime message on the WebSocket `GET /v1/lunches/{date}/events`. Ignore an
+/// `Unknown` event: a newer server may send types this app does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LunchEvent {
+    LunchStarted {
+        lunch: Lunch,
+    },
+    LunchChanged {
+        lunch: Lunch,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
 /// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
 /// both with the resulting [`Place`]. A Place needs a name and at least one Service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +265,17 @@ pub fn fixture(name: &str) -> &'static str {
         "error_forbidden_nomination.json" => {
             include_str!("../fixtures/error_forbidden_nomination.json")
         }
+        "lunch_response.json" => include_str!("../fixtures/lunch_response.json"),
+        "no_lunch_response.json" => include_str!("../fixtures/no_lunch_response.json"),
+        "command_start_lunch.json" => include_str!("../fixtures/command_start_lunch.json"),
+        "command_set_format.json" => include_str!("../fixtures/command_set_format.json"),
+        "command_join.json" => include_str!("../fixtures/command_join.json"),
+        "command_set_time_limit.json" => include_str!("../fixtures/command_set_time_limit.json"),
+        "command_clear_time_limit.json" => {
+            include_str!("../fixtures/command_clear_time_limit.json")
+        }
+        "event_lunch_started.json" => include_str!("../fixtures/event_lunch_started.json"),
+        "event_lunch_changed.json" => include_str!("../fixtures/event_lunch_changed.json"),
         _ => panic!("no api fixture named {name}"),
     }
 }

@@ -2,8 +2,8 @@
 
 use luncher_api::{
     CreateNominationRequest, CreateRestrictionRequest, ErrorBody, ErrorCode, HealthResponse,
-    Member, MemberRestrictions, Nomination, Place, PlaceInput, Restriction, Service, SignInRequest,
-    SignInResponse, fixture,
+    LunchCommand, LunchEvent, LunchResponse, Member, MemberRestrictions, Nomination, Place,
+    PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -103,4 +103,28 @@ fn nomination_fixtures_round_trip() {
     round_trips::<CreateNominationRequest>("create_nomination_request.json");
     round_trips::<Nomination>("nomination_response.json");
     round_trips::<Vec<Nomination>>("nominations_response.json");
+}
+
+#[test]
+fn lunch_fixtures_round_trip() {
+    round_trips::<LunchResponse>("lunch_response.json");
+    round_trips::<LunchResponse>("no_lunch_response.json");
+    for name in [
+        "command_start_lunch.json",
+        "command_set_format.json",
+        "command_join.json",
+        "command_set_time_limit.json",
+        "command_clear_time_limit.json",
+    ] {
+        round_trips::<LunchCommand>(name);
+    }
+    round_trips::<LunchEvent>("event_lunch_started.json");
+    round_trips::<LunchEvent>("event_lunch_changed.json");
+}
+
+#[test]
+fn an_event_type_from_a_newer_server_is_unknown() {
+    let event: LunchEvent =
+        serde_json::from_str(r#"{"type":"result","winner_place_id":"place-1"}"#).unwrap();
+    assert_eq!(event, LunchEvent::Unknown);
 }

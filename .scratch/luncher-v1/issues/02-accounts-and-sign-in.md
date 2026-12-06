@@ -1,6 +1,7 @@
 # 02: Accounts and sign-in
 
 Status: ready-for-agent
+Closed: 2026-12-06
 Blocked by: 01
 
 **What to build:** An admin uses the `admin` CLI to create a Team member account, remove it and reset its password. No route creates an account. A Team member signs in from the app with email and password. The server checks the argon2 hash, with parameters inside the Worker CPU limit, and returns a signed session token. The app keeps the token in the OS keychain, so the member signs in once on each laptop, and can sign out. A member who is not signed in sees only the sign-in screen. Every route except sign-in refuses a missing or bad token. The `api` crate gets its first JSON fixtures.
@@ -36,3 +37,5 @@ Blocked by: 01
   - SP2/AD1 (clock skew between the admin laptop and the Worker): D1 stamps `password_changed_at` with its own clock in the SQL, so the admin laptop's clock is not used. This keeps the recorded rule "a token issued before the last password reset is refused".
 - 2026-12-05: Review round 2 and 3 fixes are in 7bd5421, cba2b3d and 02408d5; round 2 R2-SP3/R2-AD3 (the Worker reads the whole body before the 4 KiB cap) was dropped by verification because that read already existed and the AD2 decision covers only the sign-in cap. PR #2 targets `feat/01-walking-skeleton`.
 - 2026-12-05: GitGuardian flagged the fixture token in `crates/api/fixtures/sign_in_response.json` (incident 42766957) as a generic high-entropy secret. It is a made-up test value, not a credential. The user's decision: mark the incident as a false positive in the GitGuardian dashboard; the fixture stays.
+- 2026-12-06: Closed. PR #2 merged into `feat/01-walking-skeleton` after #1 had merged; the same commits landed on `main` through PR #3 (324ca9d). Post-merge CI on `main` passed.
+- 2026-12-06: The user chose a POC workflow for tickets 03–09: commits go straight to `main`, no PRs and no 3-axis code review; TDD at confirmed seams, the full gate per commit and one QA pass per ticket stay.

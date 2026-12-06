@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -33,12 +33,18 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
+  const load = useCallback(
+    () =>
+      Promise.all([
+        command<Nomination[]>("list_nominations", {}, onSignedOut),
+        command<Place[]>("list_places", {}, onSignedOut),
+      ]),
+    [onSignedOut]
+  )
+
   useEffect(() => {
     let active = true
-    Promise.all([
-      command<Nomination[]>("list_nominations", {}, onSignedOut),
-      command<Place[]>("list_places", {}, onSignedOut),
-    ])
+    load()
       .then(([open, listed]) => {
         if (!active) return
         setNominations(open)
@@ -50,7 +56,7 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
     return () => {
       active = false
     }
-  }, [onSignedOut])
+  }, [load])
 
   async function run(action: () => Promise<void>) {
     setPending(true)
@@ -59,6 +65,13 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
       await action()
     } catch (failure) {
       setError(errorMessage(failure))
+      // The refusal may come from a change made elsewhere: show the current lists.
+      load()
+        .then(([open, listed]) => {
+          setNominations(open)
+          setPlaces(listed)
+        })
+        .catch(() => {})
     } finally {
       setPending(false)
     }

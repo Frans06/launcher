@@ -92,6 +92,24 @@ A member nominates a Place from the Nominations tab. A Nomination is not tied to
 
 After pulling new migrations, apply them to your local D1 with `npx wrangler d1 migrations apply DB --local` in `crates/server`.
 
+## Map
+
+The Places screen, the Place form and the Lunch tab (**Show map**) show a Google map: a blue pin for the office, a red pin for each Place with a location, and an amber pin for a flagged Candidate. Clicking a pin shows the Place's name, Walk time and Services. In the Place form a click on the map sets the location and **Clear location** removes it. Places without a location stay on the list and the ballot. Members still type the Walk time. The admin sets the office pin with `set-office` (see Accounts).
+
+The Worker keeps the Google Maps settings and gives them only to signed-in members through `GET /v1/map-config`; the app has no key at build time. Without a key and a map ID, without a server connection, or when Google's script cannot load, each screen says "Map not available." and works without it. Google gets only map views and the office and Place locations.
+
+Google Cloud setup, once per Cloudflare deployment:
+
+1. In a Google Cloud project with a billing account, enable the **Maps JavaScript API**.
+2. Create a map ID (Google Maps Platform > Map management, type JavaScript). Advanced Markers need it. Put it in `GOOGLE_MAPS_MAP_ID` under `[vars]` in `crates/server/wrangler.toml`.
+3. Create an API key and restrict it to the Maps JavaScript API (API restrictions).
+4. Set a daily quota cap on the Maps JavaScript API (Quotas), so a leaked key cannot cost money. The key is visible to the app by design; the restriction and the cap limit misuse.
+5. Store the key with `npx wrangler secret put GOOGLE_MAPS_API_KEY` in `crates/server`. Rotate it the same way; the app needs no new build.
+
+HTTP referrer (website) restriction: Google documents only `http` and `https` referrers and says other schemes are partly supported. The Tauri webview loads the app from `tauri://localhost` (macOS, Linux) or `http://tauri.localhost` (Windows). This was not checked with a real key yet, so leave the key without a referrer restriction until step 7 of `docs/qa/manual-checklist.md` shows the map loads with one on every OS.
+
+For local development, add `GOOGLE_MAPS_API_KEY=` and `GOOGLE_MAPS_MAP_ID=` lines to `crates/server/.dev.vars`.
+
 ## Installers and releases
 
 The `Release` workflow (`.github/workflows/release.yml`) builds the installers: a universal `.dmg` for macOS, an `.exe` and `.msi` for Windows, and a `.deb` and `.AppImage` for Linux. Run it from the Actions tab to get the installers as workflow artifacts, or push a `v*` tag to also create a draft GitHub release.

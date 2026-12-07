@@ -30,6 +30,7 @@ export const placeSchema = z.object({
     .array(z.enum(["dine_in", "takeaway", "delivery"]))
     .min(1, "Choose at least one Service."),
   served_restriction_ids: z.array(z.string()),
+  location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
 })
 
 export const startLunchSchema = z.object({

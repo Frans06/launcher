@@ -5,6 +5,7 @@ import type {
   CommandError,
   Lunch,
   LunchCommand,
+  MapConfig,
   MemberRestrictions,
   Nomination,
   Place,
@@ -31,7 +32,19 @@ type Args = Record<string, unknown>
 type EventHandler = (event: { payload: unknown }) => void
 
 /** A place on the ballot, as the fake builds it. */
-type BallotEntry = { place: Place; source: Candidate["source"] }
+type BallotEntry = {
+  place: Place
+  source: Candidate["source"]
+  flagged_for?: Candidate["flagged_for"]
+}
+
+export const OFFICE = { lat: 43.6448, lng: -79.3965 }
+
+/** A map config with a key, a map ID and the office at `OFFICE`. */
+export const CONFIGURED_MAP: MapConfig = {
+  google: { api_key: "test-maps-key", map_id: "luncher-map-id" },
+  office: OFFICE,
+}
 
 /**
  * In-memory stand-in for the Rust side of the app: answers each Tauri command the way the
@@ -46,6 +59,7 @@ export class FakeBackend {
   lunch: Lunch | null = null
   ballot: BallotEntry[] = []
   votes = new Map<string, string[]>()
+  mapConfig: MapConfig = { google: null, office: null }
   calls: { name: string; args: Args }[] = []
   private failures = new Map<string, unknown>()
   private holds = new Map<string, Promise<void>>()
@@ -171,6 +185,8 @@ export class FakeBackend {
         )
         return edited
       }
+      case "map_config":
+        return this.mapConfig
       case "list_nominations":
         return [...this.nominations]
       case "nominate": {
@@ -213,10 +229,10 @@ export class FakeBackend {
         ({ place }) =>
           maxWalkMinutes === null || place.walk_minutes <= maxWalkMinutes
       )
-      .map(({ place, source }) => ({
+      .map(({ place, source, flagged_for }) => ({
         place,
         source,
-        flagged_for: [],
+        flagged_for: flagged_for ?? [],
         approvals: [...this.votes.values()].filter((ids) =>
           ids.includes(place.id)
         ).length,

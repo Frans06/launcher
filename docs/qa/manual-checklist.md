@@ -10,7 +10,8 @@ Run this on each OS (macOS, Windows, Linux) with the installers from a `Release`
 | 4. Keychain session | [ ] | [ ] | [ ] |
 | 5. Notifications | [ ] | [ ] | [ ] |
 | 6. Reconnect | [ ] | [ ] | [ ] |
-| 7. Uninstall | [ ] | [ ] | [ ] |
+| 7. Map | [ ] | [ ] | [ ] |
+| 8. Uninstall | [ ] | [ ] | [ ] |
 
 ## Before you start
 
@@ -55,7 +56,19 @@ Run this on each OS (macOS, Windows, Linux) with the installers from a `Release`
 - Sleep: put the computer to sleep for at least two minutes while the other account changes the Lunch. Wake it: within about 35 seconds the Lunch tab shows the current Lunch, and later events (for example the Result) arrive.
 - Day change: leave the app running past midnight; the Lunch tab moves to the new day.
 
-## 7. Uninstall
+## 7. Map
+
+Needs a test server with `GOOGLE_MAPS_API_KEY` and `GOOGLE_MAPS_MAP_ID` set, and an office set with `luncher-admin set-office`.
+
+- Places tab: the Google map loads in the release build, with the Google logo and attribution. The office has a blue pin; each Place with a location has a red pin.
+- Click a Place pin: its name, Walk time and Services show.
+- Add a Place and click the map: a green pin marks the point and the form shows its coordinates. Save: the Place's red pin is there. Edit it, click elsewhere and save: the pin moves. Edit it, **Clear location** and save: the pin is gone and the Place stays in the list.
+- Lunch tab with a ballot: **Show map** shows the Candidates with a location; a Candidate flagged by a Time limit has an amber pin. A Max walk filter hides the far pins too.
+- Webview console (right-click > Inspect, or Safari's Develop menu on macOS): no Content Security Policy violations.
+- Referrer restriction: add the app's origin (`tauri://localhost` on macOS and Linux, `http://tauri.localhost` on Windows) as a website restriction on a test key and reload. Write in **Notes** whether the map still loads; the README says to keep the key unrestricted by referrer until it does on every OS.
+- Turn Wi-Fi off and start the app (or remove the key on the server): the map area says "Map not available." and the rest of each screen works.
+
+## 8. Uninstall
 
 - macOS: quit, then move Luncher from Applications to the Bin. Windows: Settings > Apps > Luncher > Uninstall. Linux: `sudo apt remove luncher` or delete the AppImage.
 - Expected: the app no longer starts at login.

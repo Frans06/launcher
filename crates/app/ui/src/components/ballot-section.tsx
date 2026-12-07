@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useForm, useStore } from "@tanstack/react-form"
 import {
   keepPreviousData,
@@ -7,6 +7,8 @@ import {
 } from "@tanstack/react-query"
 
 import { Lana } from "@/components/lana"
+import { PlaceMap } from "@/components/place-map"
+import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -39,7 +41,8 @@ function withApproval(ids: string[], id: string, approved: boolean): string[] {
 
 /**
  * Today's ballot in rank order with live approval counts, a box to approve each
- * Candidate, and a Walk time filter for this member only.
+ * Candidate, a Walk time filter for this member only, and a map of the Candidates the
+ * filter shows.
  */
 export function BallotSection({ lunch, member }: Props) {
   const client = useQueryClient()
@@ -75,6 +78,7 @@ export function BallotSection({ lunch, member }: Props) {
     onSettled: () => client.invalidateQueries({ queryKey: keys.ballots }),
   })
   const pending = useLunchPending()
+  const [showMap, setShowMap] = useState(false)
 
   const shownLunch = useRef(lunch)
   useEffect(() => {
@@ -93,7 +97,18 @@ export function BallotSection({ lunch, member }: Props) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-end justify-between gap-2">
-        <span className="text-base font-extrabold">Ballot</span>
+        <div className="flex items-center gap-2">
+          <span className="text-base font-extrabold">Ballot</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-expanded={showMap}
+            onClick={() => setShowMap((shown) => !shown)}
+          >
+            {showMap ? "Hide map" : "Show map"}
+          </Button>
+        </div>
         <div className="flex items-center gap-1.5">
           <Label htmlFor="max-walk" className="text-sm text-muted-foreground">
             Max walk (min)
@@ -116,6 +131,14 @@ export function BallotSection({ lunch, member }: Props) {
           </filter.Field>
         </div>
       </div>
+      {showMap && (
+        <PlaceMap
+          pins={(ballot.data?.candidates ?? []).map((candidate) => ({
+            place: candidate.place,
+            flagged: candidate.flagged_for.length > 0,
+          }))}
+        />
+      )}
       {open && (ballot.data?.candidates.length ?? 0) > 0 && (
         <p className="text-sm text-muted-foreground">
           Tick every Place you are happy with.

@@ -2,7 +2,14 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { expect, test } from "vitest"
 
 import { clock, todayAt } from "@/lib/api"
-import { ada, bob, fake, lunchOf, placeOf } from "@/test/fake-tauri"
+import {
+  ada,
+  bob,
+  CONFIGURED_MAP,
+  fake,
+  lunchOf,
+  placeOf,
+} from "@/test/fake-tauri"
 import { openTab } from "@/test/render"
 
 const ME = { member_id: ada.id, name: ada.name, time_limit_ms: null }
@@ -351,4 +358,83 @@ test("an empty ballot explains why", async () => {
   expect(
     await screen.findByText(/No Candidates\. Nominate a Place/)
   ).toBeInTheDocument()
+})
+
+function withMappedBallot() {
+  fake.backend.mapConfig = CONFIGURED_MAP
+  fake.backend.lunch = lunchOf({ attendees: [ME] })
+  fake.backend.ballot = [
+    {
+      place: placeOf("p-bowl", "Green Bowl", {
+        walk_minutes: 5,
+        location: { lat: 43.645, lng: -79.395 },
+      }),
+      source: "nomination",
+    },
+    {
+      place: placeOf("p-diner", "Far Diner", {
+        walk_minutes: 25,
+        location: { lat: 43.66, lng: -79.41 },
+      }),
+      source: "nomination",
+      flagged_for: [{ member_id: ada.id, name: ada.name }],
+    },
+    {
+      place: placeOf("p-cart", "Hot Dog Cart", { walk_minutes: 2 }),
+      source: "nomination",
+    },
+  ]
+}
+
+test("the map shows the office and today's Candidates, flagged ones marked", async () => {
+  withMappedBallot()
+  const user = await openTab("Lunch")
+  await screen.findByText("Green Bowl", { selector: "label" })
+
+  await user.click(screen.getByRole("button", { name: "Show map" }))
+
+  const map = screen.getByLabelText("Map stand-in")
+  expect(
+    within(map).getByText("Office at 43.6448, -79.3965")
+  ).toBeInTheDocument()
+  expect(
+    within(map).getByText("Pin Green Bowl at 43.645, -79.395")
+  ).toBeInTheDocument()
+  expect(
+    within(map).getByText("Pin Far Diner (flagged) at 43.66, -79.41")
+  ).toBeInTheDocument()
+  expect(within(map).queryByText(/Hot Dog Cart/)).not.toBeInTheDocument()
+  expect(candidate("Hot Dog Cart")).toBeInTheDocument()
+})
+
+test("the Walk time filter also hides pins on the map", async () => {
+  withMappedBallot()
+  const user = await openTab("Lunch")
+  await screen.findByText("Green Bowl", { selector: "label" })
+  await user.click(screen.getByRole("button", { name: "Show map" }))
+
+  await user.type(screen.getByLabelText("Max walk (min)"), "10")
+
+  const map = screen.getByLabelText("Map stand-in")
+  await waitFor(() =>
+    expect(within(map).queryByText(/Far Diner/)).not.toBeInTheDocument()
+  )
+  expect(within(map).getByText(/Pin Green Bowl/)).toBeInTheDocument()
+})
+
+test("without a map the Lunch tab says so and voting still works", async () => {
+  withMappedBallot()
+  fake.backend.mapConfig = { google: null, office: null }
+  const user = await openTab("Lunch")
+  await screen.findByText("Green Bowl", { selector: "label" })
+
+  await user.click(screen.getByRole("button", { name: "Show map" }))
+  expect(screen.getByText("Map not available.")).toBeInTheDocument()
+  await user.click(screen.getByRole("checkbox", { name: "Approve Green Bowl" }))
+
+  await waitFor(() =>
+    expect(fake.backend.callsOf("lunch_command")).toEqual([
+      { command: { type: "cast_vote", approved_place_ids: ["p-bowl"] } },
+    ])
+  )
 })

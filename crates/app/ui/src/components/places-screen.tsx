@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/card"
 import { FieldError } from "@/components/field-error"
 import { LanaSays } from "@/components/lana"
+import { PlaceMap } from "@/components/place-map"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -36,6 +37,7 @@ const EMPTY: PlaceInput = {
   walk_minutes: 5,
   services: [],
   served_restriction_ids: [],
+  location: null,
 }
 
 function toggled<T>(values: T[], value: T, on: boolean): T[] {
@@ -73,6 +75,7 @@ function PlaceEditor({ place, restrictions, onDone }: EditorProps) {
           walk_minutes: place.walk_minutes,
           services: place.services,
           served_restriction_ids: place.served_restriction_ids,
+          location: place.location ?? null,
         }
       : EMPTY,
     validators: { onSubmit: placeSchema },
@@ -184,6 +187,38 @@ function PlaceEditor({ place, restrictions, onDone }: EditorProps) {
               </fieldset>
             )}
           </form.Field>
+          <form.Field name="location">
+            {(field) => (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm font-medium">Location</legend>
+                <PlaceMap
+                  pins={[]}
+                  picked={field.state.value}
+                  onPick={(location) => field.handleChange(location)}
+                />
+                {field.state.value ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm text-muted-foreground">
+                      {field.state.value.lat.toFixed(5)},{" "}
+                      {field.state.value.lng.toFixed(5)}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => field.handleChange(null)}
+                    >
+                      Clear location
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    No location yet. Click the map to set it.
+                  </p>
+                )}
+              </fieldset>
+            )}
+          </form.Field>
           {save.error && (
             <p role="alert" className="text-sm text-destructive">
               {errorMessage(save.error)}
@@ -266,6 +301,12 @@ export function PlacesScreen() {
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
+          <PlaceMap
+            pins={(places.data ?? []).map((place) => ({
+              place,
+              flagged: false,
+            }))}
+          />
           {places.isPending && !failure && (
             <p className="text-sm text-muted-foreground">Loading…</p>
           )}

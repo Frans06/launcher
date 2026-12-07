@@ -14,6 +14,11 @@ vi.mock("@tauri-apps/api/event", () => ({
     fake.backend.listen(event, handler),
 }))
 
+vi.mock("@/components/google-map", async () => {
+  const { GoogleMapStandIn } = await import("@/test/map-stand-in")
+  return { GoogleMap: GoogleMapStandIn }
+})
+
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     isVisible: async () => true,

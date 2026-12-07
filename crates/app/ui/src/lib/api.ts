@@ -10,6 +10,9 @@ export const SERVICES: { value: Service; label: string }[] = [
   { value: "delivery", label: "Delivery" },
 ]
 
+/** Mirrors `Location` from the `api` crate: degrees, `lat` -90..90, `lng` -180..180. */
+export type Location = { lat: number; lng: number }
+
 /** Mirrors `Place` from the `api` crate. */
 export type Place = {
   id: string
@@ -17,10 +20,21 @@ export type Place = {
   walk_minutes: number
   services: Service[]
   served_restriction_ids: string[]
+  /** Absent when nobody set where the Place is. */
+  location?: Location | null
 }
 
-/** Mirrors `PlaceInput` from the `api` crate. */
-export type PlaceInput = Omit<Place, "id">
+/** Mirrors `PlaceInput` from the `api` crate. `null` stores no location. */
+export type PlaceInput = Omit<Place, "id" | "location"> & {
+  location: Location | null
+}
+
+/** Mirrors `MapConfigResponse` from the `api` crate. */
+export type MapConfig = {
+  /** `null` when the server has no Google Maps key or map ID. */
+  google: { api_key: string; map_id: string } | null
+  office: Location | null
+}
 
 /** Mirrors `Nomination` from the `api` crate. */
 export type Nomination = {

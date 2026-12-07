@@ -3,6 +3,7 @@ import { cleanup } from "@testing-library/react"
 import { afterEach, beforeEach, vi } from "vitest"
 
 import { FakeBackend, fake } from "@/test/fake-tauri"
+import { searchStandIn } from "@/test/map-stand-in"
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (name: string, args?: Record<string, unknown>) =>
@@ -42,6 +43,7 @@ Object.defineProperty(window, "matchMedia", {
 
 beforeEach(() => {
   fake.backend = new FakeBackend()
+  searchStandIn.reset()
   localStorage.clear()
 })
 

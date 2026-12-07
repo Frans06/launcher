@@ -1,8 +1,15 @@
-import { act, screen, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { expect, test } from "vitest"
 
-import { CONFIGURED_MAP, fake, placeOf } from "@/test/fake-tauri"
-import { CLICKED } from "@/test/map-stand-in"
+import type { PlaceSuggestion } from "@/lib/place-search"
+import { CONFIGURED_MAP, fake, OFFICE, placeOf } from "@/test/fake-tauri"
+import {
+  ADDRESS,
+  BANH_MI,
+  BANH_MI_SPOT,
+  CLICKED,
+  searchStandIn,
+} from "@/test/map-stand-in"
 import { openTab } from "@/test/render"
 
 function withPlaces() {
@@ -345,4 +352,310 @@ test("an error that is not Google's is not taken for a map failure", async () =>
     "an error that is not Google's"
   )
   expect(screen.queryByText("Map not available.")).not.toBeInTheDocument()
+})
+
+async function openNewPlaceForm() {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  const user = await openTab("Places")
+  await user.click(await screen.findByRole("button", { name: "Add Place" }))
+  return user
+}
+
+const search = () => screen.getByLabelText("Search Google Maps")
+const results = () => screen.findByRole("list", { name: "Search results" })
+
+test("typing in the Place search lists Places near the office with their addresses", async () => {
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh mi")
+
+  const list = await results()
+  expect(list).toHaveTextContent("Banh Mi Boys392 Queen St W, Toronto, ON")
+  expect(list).toHaveTextContent("100 Spadina AveToronto, ON")
+  expect(screen.getByText("Powered by Google")).toBeInTheDocument()
+  expect(searchStandIn.calls).toEqual([{ text: "banh mi", near: OFFICE }])
+})
+
+test("without an office the Place search asks with no bias", async () => {
+  withPlaces()
+  fake.backend.mapConfig = { ...CONFIGURED_MAP, office: null }
+  const user = await openTab("Places")
+  await user.click(await screen.findByRole("button", { name: "Add Place" }))
+
+  await user.type(search(), "banh mi")
+
+  await results()
+  expect(searchStandIn.calls).toEqual([{ text: "banh mi", near: null }])
+})
+
+test("the Place search shows at most five suggestions", async () => {
+  searchStandIn.answer = async () =>
+    Array.from({ length: 7 }, (_, n) => ({
+      id: `g-${n}`,
+      main: `Place ${n}`,
+      secondary: "Toronto",
+    }))
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "place")
+
+  expect(within(await results()).getAllByRole("button")).toHaveLength(5)
+})
+
+test("typing quickly asks once, for the final text", async () => {
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh mi boys")
+
+  await results()
+  expect(searchStandIn.calls.map(({ text }) => text)).toEqual(["banh mi boys"])
+})
+
+test("fewer than three characters ask for nothing", async () => {
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "ba")
+  await new Promise((resolve) => setTimeout(resolve, 400))
+
+  expect(searchStandIn.calls).toEqual([])
+})
+
+test("only the answer to the latest text is shown", async () => {
+  let answerFirst: (suggestions: PlaceSuggestion[]) => void = () => {}
+  searchStandIn.answer = (text) =>
+    text === "banh"
+      ? new Promise((resolve) => (answerFirst = resolve))
+      : Promise.resolve([ADDRESS])
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh")
+  await waitFor(() => expect(searchStandIn.calls).toHaveLength(1))
+  await user.type(search(), " mi")
+  await results()
+  await act(async () => answerFirst([BANH_MI]))
+
+  const list = await results()
+  expect(list).toHaveTextContent("100 Spadina Ave")
+  expect(list).not.toHaveTextContent("Banh Mi Boys")
+})
+
+test("picking a business fills the empty Name and the location, and Add Place sends them", async () => {
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh mi")
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+
+  expect(await screen.findByLabelText("Name")).toHaveValue("Banh Mi Boys")
+  expect(screen.getByText("Picked 43.6487, -79.3966")).toBeInTheDocument()
+  expect(screen.getByText("Panned to 43.6487, -79.3966")).toBeInTheDocument()
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole("checkbox", { name: "Dine-in" }))
+  await user.click(screen.getByRole("button", { name: "Add Place" }))
+
+  await screen.findByText("Banh Mi Boys")
+  expect(fake.backend.callsOf("add_place")).toMatchObject([
+    { input: { name: "Banh Mi Boys", location: BANH_MI_SPOT } },
+  ])
+})
+
+test("picking an address sets the location and leaves the Name empty", async () => {
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "100 spadina")
+  await user.click(
+    within(await results()).getByRole("button", { name: /100 Spadina Ave/ })
+  )
+
+  expect(
+    await screen.findByText("Picked 43.6471, -79.3953")
+  ).toBeInTheDocument()
+  expect(screen.getByLabelText("Name")).toHaveValue("")
+})
+
+test("picking a business keeps a Name the member typed", async () => {
+  const user = await openNewPlaceForm()
+  await user.type(screen.getByLabelText("Name"), "Banh Mi (Queen)")
+
+  await user.type(search(), "banh mi")
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+
+  expect(
+    await screen.findByText("Picked 43.6487, -79.3966")
+  ).toBeInTheDocument()
+  expect(screen.getByLabelText("Name")).toHaveValue("Banh Mi (Queen)")
+})
+
+test("after a pick the member can change the Name and the location before saving", async () => {
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+  await screen.findByText("Picked 43.6487, -79.3966")
+
+  await user.clear(screen.getByLabelText("Name"))
+  await user.type(screen.getByLabelText("Name"), "BMB")
+  await user.click(screen.getByRole("button", { name: "Click the map" }))
+  await user.click(screen.getByRole("checkbox", { name: "Takeaway" }))
+  await user.click(screen.getByRole("button", { name: "Add Place" }))
+
+  await screen.findByText("BMB")
+  expect(fake.backend.callsOf("add_place")).toMatchObject([
+    { input: { name: "BMB", location: CLICKED } },
+  ])
+})
+
+test("the edit form searches too, and a pick keeps the Place's Name", async () => {
+  withLocatedDeli()
+  const user = await openTab("Places")
+  await user.click(await screen.findByRole("button", { name: "Edit" }))
+
+  await user.type(search(), "banh mi")
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+  await screen.findByText("Picked 43.6487, -79.3966")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+
+  await screen.findByRole("button", { name: "Add Place" })
+  expect(fake.backend.callsOf("edit_place")).toMatchObject([
+    { input: { name: "Deli", location: BANH_MI_SPOT } },
+  ])
+})
+
+test("clearing the search closes the list, ends the session and changes no field", async () => {
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await results()
+
+  await user.click(screen.getByRole("button", { name: "Clear search" }))
+
+  expect(search()).toHaveValue("")
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+  expect(searchStandIn.ended).toBe(1)
+  expect(screen.getByLabelText("Name")).toHaveValue("")
+  expect(
+    screen.getByText("No location yet. Click the map to set it.")
+  ).toBeInTheDocument()
+})
+
+test("Escape clears the search", async () => {
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await results()
+
+  await user.keyboard("{Escape}")
+
+  expect(search()).toHaveValue("")
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+  expect(searchStandIn.ended).toBe(1)
+})
+
+test("a failed search says so and the form still saves", async () => {
+  searchStandIn.answer = async () => {
+    throw new Error("the search failed")
+  }
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh mi")
+
+  expect(await screen.findByText("Search not available.")).toBeInTheDocument()
+  await user.type(screen.getByLabelText("Name"), "Pho Place")
+  await user.click(screen.getByRole("checkbox", { name: "Delivery" }))
+  await user.click(screen.getByRole("button", { name: "Add Place" }))
+  await screen.findByText("Pho Place")
+})
+
+test("a failed lookup of a picked suggestion says so and changes no field", async () => {
+  searchStandIn.pickFails = true
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+
+  expect(await screen.findByText("Search not available.")).toBeInTheDocument()
+  expect(screen.getByLabelText("Name")).toHaveValue("")
+  expect(
+    screen.getByText("No location yet. Click the map to set it.")
+  ).toBeInTheDocument()
+})
+
+test("the next search after a failure tries again", async () => {
+  let fail = true
+  searchStandIn.answer = async () => {
+    if (fail) throw new Error("the search failed")
+    return [BANH_MI]
+  }
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh")
+  await screen.findByText("Search not available.")
+
+  fail = false
+  await user.type(search(), " mi")
+
+  expect(await results()).toHaveTextContent("Banh Mi Boys")
+  expect(screen.queryByText("Search not available.")).not.toBeInTheDocument()
+})
+
+test("without a map there is no Place search and the form still saves", async () => {
+  withPlaces()
+  fake.backend.mapConfig = { google: null, office: OFFICE }
+  const user = await openTab("Places")
+  await user.click(await screen.findByRole("button", { name: "Add Place" }))
+
+  expect(await screen.findByText("Map not available.")).toBeInTheDocument()
+  expect(screen.queryByLabelText("Search Google Maps")).not.toBeInTheDocument()
+})
+
+test("the Places list has a map but no search", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  await openTab("Places")
+
+  await screen.findByLabelText("Map stand-in")
+  expect(screen.queryByLabelText("Search Google Maps")).not.toBeInTheDocument()
+})
+
+test("clearing the search after a failure removes the message", async () => {
+  searchStandIn.answer = async () => {
+    throw new Error("the search failed")
+  }
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await screen.findByText("Search not available.")
+
+  await user.click(screen.getByRole("button", { name: "Clear search" }))
+
+  expect(screen.queryByText("Search not available.")).not.toBeInTheDocument()
+})
+
+test("a failure of an older search does not hide the latest answer", async () => {
+  let failFirst: (error: Error) => void = () => {}
+  searchStandIn.answer = (text) =>
+    text === "banh"
+      ? new Promise((_, reject) => (failFirst = reject))
+      : Promise.resolve([BANH_MI])
+  const user = await openNewPlaceForm()
+
+  await user.type(search(), "banh")
+  await waitFor(() => expect(searchStandIn.calls).toHaveLength(1))
+  await user.type(search(), " mi")
+  await results()
+  await act(async () => failFirst(new Error("the search failed")))
+
+  expect(await results()).toHaveTextContent("Banh Mi Boys")
+  expect(screen.queryByText("Search not available.")).not.toBeInTheDocument()
 })

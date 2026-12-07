@@ -1,8 +1,10 @@
-import { Component, useEffect, type ReactNode } from "react"
+import { Component, useEffect, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { GoogleMap, type MapPin } from "@/components/google-map"
+import { PlaceSearchBox } from "@/components/place-search"
 import type { Location, MapConfig, Place } from "@/lib/api"
+import type { FoundPlace } from "@/lib/place-search"
 import { command, keys } from "@/lib/query"
 
 /** A Place to pin when it has a location; `flagged` gives it the warning colour. */
@@ -14,6 +16,11 @@ type Props = {
   picked?: Location | null
   /** Called with the point a click on the map chooses. */
   onPick?: (location: Location) => void
+  /**
+   * Called with the Place a search finds. With it, a search box sits above the map, and the
+   * map pans to each Place found.
+   */
+  onFound?: (found: FoundPlace) => void
 }
 
 /** The server's map settings. They change only when an admin changes the Worker. */
@@ -114,12 +121,15 @@ const UNAVAILABLE = (
  * The Google map with the office and every pin that has a location. Says "Map not
  * available." while the server has no Google Maps settings or cannot be reached, and for
  * the rest of the session once the map failed to load, Google refused the key, or Google's
- * script threw. Render it only inside a MapGuard.
+ * script threw; the search box shows only when the map does. Render it only inside a
+ * MapGuard.
  */
-export function PlaceMap({ pins, picked, onPick }: Props) {
+export function PlaceMap({ pins, picked, onPick, onFound }: Props) {
   const config = useMapConfig()
   const [failed, fail] = useMapFailure()
+  const [focus, setFocus] = useState<Location | null>(null)
   const google = config.data?.google
+  const office = config.data?.office ?? null
   useAuthFailure(fail, Boolean(google) && !failed)
 
   if (config.isPending) {
@@ -129,11 +139,25 @@ export function PlaceMap({ pins, picked, onPick }: Props) {
   return (
     <GoogleMap
       access={google}
-      office={config.data?.office ?? null}
+      office={office}
       pins={located(pins)}
       picked={picked}
       onPick={onPick}
       onError={fail}
+      focus={focus}
+      searchBox={
+        onFound &&
+        ((search) => (
+          <PlaceSearchBox
+            search={search}
+            near={office}
+            onFound={(found) => {
+              setFocus(found.location)
+              onFound(found)
+            }}
+          />
+        ))
+      }
     />
   )
 }

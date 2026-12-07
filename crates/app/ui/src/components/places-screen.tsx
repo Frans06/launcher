@@ -195,6 +195,12 @@ function PlaceEditor({ place, restrictions, onDone }: EditorProps) {
                   pins={[]}
                   picked={field.state.value}
                   onPick={(location) => field.handleChange(location)}
+                  onFound={(found) => {
+                    field.handleChange(found.location)
+                    if (found.business && form.getFieldValue("name") === "") {
+                      form.setFieldValue("name", found.name)
+                    }
+                  }}
                 />
                 {field.state.value ? (
                   <div className="flex items-center justify-between gap-2">

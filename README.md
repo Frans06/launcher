@@ -11,6 +11,7 @@ Each day, anyone can start a **Lunch**. Team members join as **Attendees**, and 
   - [0001 Desktop tray app built with Tauri](./docs/adr/0001-desktop-tray-app-with-tauri.md)
   - [0002 Third-party BaaS with manually created accounts](./docs/adr/0002-third-party-baas-with-manually-created-accounts.md) (backend vendor superseded by 0003)
   - [0003 Rust monolith on Cloudflare in a Cargo workspace](./docs/adr/0003-rust-monolith-on-cloudflare.md)
+- [docs/qa/manual-checklist.md](./docs/qa/manual-checklist.md): manual QA of the installers on each OS
 
 ## Development
 
@@ -22,15 +23,27 @@ just seed    # create dev@example.test and print its password
 just dev     # start the Worker (8787), the frontend (3000) and the tray app
 ```
 
+Other commands:
+
+```sh
+just test      # all native tests
+just smoke     # the Cloudflare smoke test
+just ui-check  # frontend typecheck, lint and build
+just check     # every check CI runs; run it before you push
+just bundle    # unsigned installers for this OS in target/release/bundle
+just bundle https://luncher.example.test  # the same, for another server
+just admin create --name Ada --email ada@example.test
+```
+
 Run `just` to list all commands. The manual steps follow.
 
 Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` once. The Wrangler build command installs `worker-build` into `~/.cargo/bin`, which must be on `PATH`.
 
 - `cargo test --workspace`: all native tests.
-- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, that Restrictions, Places and Nominations persist in D1, and that starting a Lunch runs in its Durable Object and reaches a connected WebSocket.
+- `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, that Restrictions, Places and Nominations persist in D1, that starting a Lunch runs in its Durable Object and reaches a connected WebSocket, that the ballot filters by Walk time, that eight concurrent Votes all count, and that the voting-close alarm sends the Result, closes the winner's Nomination and records the Visit.
 - Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes, sign-in and every protected route answer 500; `/health` still answers.
 - Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
-- Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` changes the server address (default `http://127.0.0.1:8787`). Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
+- Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` in the environment changes the server address. Its default is `LUNCHER_SERVER_URL` at build time, else `http://127.0.0.1:8787`. Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
 
 ## Accounts
 
@@ -54,7 +67,15 @@ Any signed-in member starts today's Lunch from the Lunch tab with a Format (eat 
 
 "Today" is the laptop's local date: the app sends it with every Lunch request, so all team members need the same time zone. Each day's Lunch runs in its own Durable Object (`LunchRoom`, binding `LUNCH`), which applies that day's commands one at a time and sends `lunch_started` and `lunch_changed` to every app connected to `GET /v1/lunches/{date}/events` (a WebSocket that needs the `Authorization` header). The app shows an OS notification when someone else starts the Lunch.
 
+The app keeps this WebSocket open while a member is signed in. It pings the server after 30 s of silence and reconnects after 60 s without an answer, after the computer wakes from sleep, or when the day changes. After each reconnect the Lunch tab reloads today's Lunch, so it shows what changed while the app was offline.
+
 The Lunch tab shows the ballot (`GET /v1/lunches/{date}/ballot`). Candidates are the open Nominations whose Place serves every Attendee's Restrictions and has a Service for the Format (eat out: dine-in; order in: delivery or takeaway). When no Nomination qualifies, the ballot uses the Recent winners: the most recent distinct eligible Places that won a Lunch (Settings `recent_winners_count`, default 5). A Candidate that cannot get an Attendee back by their Time limit is flagged and ranks after the others; it stays votable. The Walk time filter (`?max_walk_minutes=N`) changes only your view. The ballot reloads on every Lunch event, so it changes for everyone when an Attendee joins.
+
+## Voting and the Result
+
+An Attendee ticks every Candidate they are happy with; each tick sends their whole Vote (`cast_vote`), which replaces the earlier one. A member's first Vote makes them an Attendee and locks the Format. Each Candidate shows its approval count, live for every connected app. Approvals of a Place that stops being a Candidate (a new Attendee's Restriction, a withdrawn Nomination, a Place edit) stay stored but do not count; they count again if the Place comes back. The Walk time filter does not change the counts.
+
+Voting closes 10 minutes before the Departure time (Settings `voting_close_lead_minutes`); the Lunch tab shows when. The Lunch's Durable Object sets an alarm for that time, so voting closes even when no app is running. The alarm tallies the ballot: the Candidate with the most approvals wins; a tie goes to the Place with the oldest last Visit (never visited counts as oldest), then to the first name in alphabetical order. No votes, or no approvals, gives no winner. A win closes the Place's open Nominations and records a Visit, which feeds the Recent winners. Every connected app gets a `result` event and an OS notification ("We go to …" or "No winner today"). After close, every command and the ballot answer 409, and the Lunch tab shows only the Result.
 
 ## Places and Restrictions
 
@@ -63,6 +84,17 @@ Any signed-in member adds and edits Places (name, one-way Walk time of at most 1
 A member nominates a Place from the Nominations tab. A Nomination is not tied to a day: it stays open, and on the ballot of each eligible Lunch, until its Place wins a Lunch or the nominator withdraws it. Only the nominator can withdraw it, and a member has at most one open Nomination of a Place.
 
 After pulling new migrations, apply them to your local D1 with `npx wrangler d1 migrations apply DB --local` in `crates/server`.
+
+## Installers and releases
+
+The `Release` workflow (`.github/workflows/release.yml`) builds the installers: a universal `.dmg` for macOS, an `.exe` and `.msi` for Windows, and a `.deb` and `.AppImage` for Linux. Run it from the Actions tab to get the installers as workflow artifacts, or push a `v*` tag to also create a draft GitHub release.
+
+- Set the repository variable `LUNCHER_SERVER_URL` to the deployed server first; without it the installed app talks to `http://127.0.0.1:8787` and the build warns.
+- macOS builds are signed and notarized when the secrets `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific) and `APPLE_TEAM_ID` exist.
+- Windows builds are signed when `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` exist.
+- The release notes say which builds are unsigned. Unsigned builds show an OS warning on first launch; the [manual checklist](./docs/qa/manual-checklist.md) says how to open them.
+
+Before you publish a release, run the manual checklist on each OS.
 
 ## Before real data goes in
 

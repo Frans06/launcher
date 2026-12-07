@@ -65,6 +65,23 @@ test:
 smoke:
     npm run smoke
 
+# Run the frontend typecheck, lint and production build.
+ui-check:
+    cd {{ui}} && bun run typecheck && bun run lint && bun run build
+
+# Run every check CI runs: format, tests, wasm build, smoke test, frontend and release app build.
+check: ui-check
+    cargo fmt --all --check
+    cargo test --workspace --locked
+    cargo build -p luncher-server --target wasm32-unknown-unknown
+    npm run smoke
+    cargo build --release --locked -p luncher-app --features custom-protocol
+
+# Build unsigned installers for this OS into target/release/bundle. `url` is the server the app uses.
+bundle url="http://127.0.0.1:8787":
+    cd {{ui}} && bun run build
+    cd crates/app && LUNCHER_SERVER_URL="{{url}}" npx tauri build --features custom-protocol
+
 # Run the admin CLI on the local D1, e.g. `just admin remove --email a@b.test`.
 admin *args:
     cargo run -q -p luncher-admin -- {{args}} --local

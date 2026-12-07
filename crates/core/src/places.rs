@@ -75,6 +75,41 @@ impl Restriction {
     }
 }
 
+/// A point on the map, in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Location {
+    lat: f64,
+    lng: f64,
+}
+
+/// [`Location::new`] refuses NaN, so every `Location` compares equal to itself.
+impl Eq for Location {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocationError {
+    OutOfRange,
+}
+
+impl Location {
+    /// A Location with `lat` from -90 to 90 and `lng` from -180 to 180, both inclusive.
+    /// Any other value, NaN included, is refused.
+    pub fn new(lat: f64, lng: f64) -> Result<Self, LocationError> {
+        if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng) {
+            Ok(Self { lat, lng })
+        } else {
+            Err(LocationError::OutOfRange)
+        }
+    }
+
+    pub fn lat(self) -> f64 {
+        self.lat
+    }
+
+    pub fn lng(self) -> f64 {
+        self.lng
+    }
+}
+
 /// Somewhere the team can get lunch from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -83,6 +118,7 @@ pub struct Place {
     walk_minutes: u32,
     services: BTreeSet<Service>,
     served: BTreeSet<RestrictionId>,
+    location: Option<Location>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +157,18 @@ impl Place {
             walk_minutes,
             services,
             served,
+            location: None,
         })
+    }
+
+    /// This Place at `location`; `None` means nobody set where it is.
+    pub fn with_location(self, location: Option<Location>) -> Self {
+        Self { location, ..self }
+    }
+
+    /// Where the Place is, if anybody set it. The ballot ignores it.
+    pub fn location(&self) -> Option<Location> {
+        self.location
     }
 
     pub fn id(&self) -> &PlaceId {

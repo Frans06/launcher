@@ -1,0 +1,4 @@
+{
+  "google": { "api_key": "test-maps-key", "map_id": "luncher-map-id" },
+  "office": { "lat": 43.6448, "lng": -79.3965 }
+}

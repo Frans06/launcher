@@ -1,0 +1,8 @@
+{
+  "id": "place-green-bowl",
+  "name": "Green Bowl",
+  "walk_minutes": 7,
+  "services": ["dine_in", "takeaway"],
+  "served_restriction_ids": ["restriction-vegetarian"],
+  "location": { "lat": 43.6455, "lng": -79.3951 }
+}

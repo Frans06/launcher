@@ -1,7 +1,7 @@
 mod support;
 
 use luncher_api::{
-    ErrorCode, MemberRestrictions, Place, PlaceInput, Restriction, Service, fixture,
+    ErrorCode, Location, MemberRestrictions, Place, PlaceInput, Restriction, Service, fixture,
 };
 use luncher_core::places::{Restriction as CoreRestriction, RestrictionId};
 use luncher_server::application::Method;
@@ -220,6 +220,107 @@ fn a_member_adds_a_place() {
 }
 
 #[test]
+fn a_member_adds_a_place_with_a_location() {
+    let world = world_with_vegetarian();
+    let token = world.ada_token();
+
+    let created = world.call(
+        Method::Post,
+        "/v1/places",
+        &token,
+        Some(fixture("place_input_with_location.json")),
+    );
+
+    assert_eq!(created.status, 201);
+    let place: Place = parse(&created);
+    let green_bowl = Location {
+        lat: 43.6455,
+        lng: -79.3951,
+    };
+    assert_eq!(place.location, Some(green_bowl));
+    let listed: Vec<Place> = parse(&world.call(Method::Get, "/v1/places", &token, None));
+    assert_eq!(listed, vec![place]);
+}
+
+#[test]
+fn an_edit_moves_a_place_and_an_edit_without_a_location_clears_it() {
+    let world = world_with_vegetarian();
+    let token = world.ada_token();
+    let created: Place = parse(&world.call(
+        Method::Post,
+        "/v1/places",
+        &token,
+        Some(fixture("place_input_with_location.json")),
+    ));
+    let path = format!("/v1/places/{}", created.id);
+    let moved = r#"{"name":"Green Bowl","walk_minutes":7,"services":["dine_in"],"served_restriction_ids":[],"location":{"lat":-33.5,"lng":151.25}}"#;
+
+    let edited: Place = parse(&world.call(Method::Put, &path, &token, Some(moved)));
+    assert_eq!(
+        edited.location,
+        Some(Location {
+            lat: -33.5,
+            lng: 151.25
+        })
+    );
+
+    for cleared in [
+        r#"{"name":"Green Bowl","walk_minutes":7,"services":["dine_in"],"served_restriction_ids":[]}"#,
+        r#"{"name":"Green Bowl","walk_minutes":7,"services":["dine_in"],"served_restriction_ids":[],"location":null}"#,
+    ] {
+        world.call(Method::Put, &path, &token, Some(moved));
+
+        let edited = world.call(Method::Put, &path, &token, Some(cleared));
+
+        assert_eq!(edited.status, 200, "{cleared}");
+        assert_eq!(parse::<Place>(&edited).location, None, "{cleared}");
+        let listed: Vec<Place> = parse(&world.call(Method::Get, "/v1/places", &token, None));
+        assert_eq!(listed[0].location, None, "{cleared}");
+    }
+}
+
+#[test]
+fn a_location_out_of_range_is_refused() {
+    let world = world_with_vegetarian();
+    let token = world.ada_token();
+    for (lat, lng) in [
+        ("90.0001", "0"),
+        ("-90.0001", "0"),
+        ("0", "180.0001"),
+        ("0", "-180.0001"),
+    ] {
+        let body = format!(
+            r#"{{"name":"Edge","walk_minutes":7,"services":["dine_in"],"served_restriction_ids":[],"location":{{"lat":{lat},"lng":{lng}}}}}"#
+        );
+
+        let response = world.call(Method::Post, "/v1/places", &token, Some(&body));
+
+        assert_eq!(response.status, 400, "{body}");
+        assert_eq!(error_code(&response), ErrorCode::BadRequest, "{body}");
+    }
+    assert!(world.places.places.borrow().is_empty());
+}
+
+#[test]
+fn a_location_on_the_range_edge_is_kept() {
+    let world = world_with_vegetarian();
+    let token = world.ada_token();
+    for (lat, lng) in [(90.0, 180.0), (-90.0, -180.0)] {
+        let body = format!(
+            r#"{{"name":"Edge","walk_minutes":7,"services":["dine_in"],"served_restriction_ids":[],"location":{{"lat":{lat:?},"lng":{lng:?}}}}}"#
+        );
+
+        let response = world.call(Method::Post, "/v1/places", &token, Some(&body));
+
+        assert_eq!(response.status, 201, "{body}");
+        assert_eq!(
+            parse::<Place>(&response).location,
+            Some(Location { lat, lng })
+        );
+    }
+}
+
+#[test]
 fn places_are_listed_by_name() {
     let world = world_with_vegetarian();
     let token = world.ada_token();
@@ -294,6 +395,7 @@ fn a_member_edits_a_place() {
         walk_minutes: 4,
         services: vec![Service::Delivery],
         served_restriction_ids: vec![],
+        location: None,
     };
     assert_eq!(parse::<Place>(&edited), expected);
     let listed: Vec<Place> = parse(&world.call(Method::Get, "/v1/places", &token, None));

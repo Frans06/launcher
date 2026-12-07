@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use luncher_api as api;
 use luncher_api::ErrorCode;
 use luncher_core::nominations::{Nomination, NominationError, NominationId};
-use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId, Service};
+use luncher_core::places::{Location, Place, PlaceId, Restriction, RestrictionId, Service};
 
 use crate::application::{
     Application, Method, Request, Response, error, internal_error, json, no_content,
@@ -175,10 +175,15 @@ where
             .map(RestrictionId::new)
             .collect();
         self.require_known_restrictions(&served).await?;
+        let location = input.location.map(location_from_wire).transpose()?;
         let services = input.services.into_iter().map(service_from_wire).collect();
-        Place::new(id, &input.name, input.walk_minutes, services, served).map_err(|_| {
-            bad_request("a Place needs a name, a Service and a Walk time of at most 120 minutes")
-        })
+        let place =
+            Place::new(id, &input.name, input.walk_minutes, services, served).map_err(|_| {
+                bad_request(
+                    "a Place needs a name, a Service and a Walk time of at most 120 minutes",
+                )
+            })?;
+        Ok(place.with_location(location))
     }
 
     async fn list_nominations(&self) -> Result<Response, Response> {
@@ -373,6 +378,21 @@ pub(crate) fn place_to_wire(place: &Place) -> api::Place {
             .iter()
             .map(|id| id.as_str().to_owned())
             .collect(),
+        location: place.location().map(location_to_wire),
+    }
+}
+
+/// The core Location of `location`, or a 400 when a coordinate is out of range.
+pub(crate) fn location_from_wire(location: api::Location) -> Result<Location, Response> {
+    Location::new(location.lat, location.lng).map_err(|_| {
+        bad_request("a location needs a latitude from -90 to 90 and a longitude from -180 to 180")
+    })
+}
+
+pub(crate) fn location_to_wire(location: Location) -> api::Location {
+    api::Location {
+        lat: location.lat(),
+        lng: location.lng(),
     }
 }
 

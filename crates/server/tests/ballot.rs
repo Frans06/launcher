@@ -116,6 +116,28 @@ fn the_ballot_holds_the_eligible_nominated_places_with_their_details() {
 }
 
 #[test]
+fn places_with_and_without_a_location_are_candidates_and_carry_it() {
+    let world = world();
+    let token = world.ada_token();
+    let located = r#"{"name":"green-bowl","walk_minutes":5,"services":["dine_in"],"served_restriction_ids":["restriction-gluten-free"],"location":{"lat":43.6455,"lng":-79.3951}}"#;
+    let edited = world.call(Method::Put, "/v1/places/green-bowl", &token, Some(located));
+    assert_eq!(edited.status, 200, "{:?}", edited.body);
+    start(&world, &token);
+
+    let ballot = ballot(&world, &token, BALLOT);
+
+    assert_eq!(names(&ballot), ["green-bowl", "pizza"]);
+    assert_eq!(
+        ballot.candidates[0].place.location,
+        Some(luncher_api::Location {
+            lat: 43.6455,
+            lng: -79.3951
+        })
+    );
+    assert_eq!(ballot.candidates[1].place.location, None);
+}
+
+#[test]
 fn a_new_attendee_with_restrictions_changes_the_ballot_and_apps_hear_of_it() {
     let world = world();
     let ada = world.ada_token();

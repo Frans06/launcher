@@ -2,8 +2,9 @@
 
 use luncher_api::{
     BallotResponse, CreateNominationRequest, CreateRestrictionRequest, ErrorBody, ErrorCode,
-    HealthResponse, LunchCommand, LunchEvent, LunchResponse, Member, MemberRestrictions,
-    Nomination, Place, PlaceInput, Restriction, Service, SignInRequest, SignInResponse, fixture,
+    GoogleMapsAccess, HealthResponse, Location, LunchCommand, LunchEvent, LunchResponse,
+    MapConfigResponse, Member, MemberRestrictions, Nomination, Place, PlaceInput, Restriction,
+    Service, SignInRequest, SignInResponse, fixture,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -137,4 +138,67 @@ fn an_event_type_from_a_newer_server_is_unknown() {
 fn ballot_fixtures_round_trip() {
     round_trips::<BallotResponse>("ballot_response.json");
     round_trips::<BallotResponse>("empty_ballot_response.json");
+}
+
+fn parsed<T: DeserializeOwned>(name: &str) -> T {
+    serde_json::from_str(fixture(name)).unwrap()
+}
+
+const GREEN_BOWL: Location = Location {
+    lat: 43.6455,
+    lng: -79.3951,
+};
+
+const OFFICE: Location = Location {
+    lat: 43.6448,
+    lng: -79.3965,
+};
+
+#[test]
+fn a_place_with_a_location_round_trips() {
+    round_trips::<PlaceInput>("place_input_with_location.json");
+    round_trips::<Place>("place_response_with_location.json");
+    assert_eq!(
+        parsed::<PlaceInput>("place_input_with_location.json").location,
+        Some(GREEN_BOWL)
+    );
+    assert_eq!(
+        parsed::<Place>("place_response_with_location.json").location,
+        Some(GREEN_BOWL)
+    );
+}
+
+#[test]
+fn a_place_from_an_earlier_release_has_no_location() {
+    assert_eq!(parsed::<Place>("place_response.json").location, None);
+    assert_eq!(parsed::<PlaceInput>("place_input.json").location, None);
+}
+
+#[test]
+fn map_config_fixtures_round_trip() {
+    let access = GoogleMapsAccess {
+        api_key: "test-maps-key".to_owned(),
+        map_id: "luncher-map-id".to_owned(),
+    };
+    for (name, google, office) in [
+        (
+            "map_config_configured.json",
+            Some(access.clone()),
+            Some(OFFICE),
+        ),
+        ("map_config_configured_no_office.json", Some(access), None),
+        ("map_config_not_configured.json", None, None),
+        (
+            "map_config_not_configured_with_office.json",
+            None,
+            Some(OFFICE),
+        ),
+    ] {
+        round_trips::<MapConfigResponse>(name);
+        assert_eq!(
+            parsed::<MapConfigResponse>(name),
+            MapConfigResponse { google, office },
+            "{name}"
+        );
+    }
 }

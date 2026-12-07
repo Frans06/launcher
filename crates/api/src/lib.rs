@@ -83,6 +83,37 @@ pub struct Place {
     pub services: Vec<Service>,
     /// Restrictions marked as served. Any other Restriction counts as not served.
     pub served_restriction_ids: Vec<String>,
+    /// Where the Place is; absent when nobody set it. A Place without a location stays on
+    /// the list and the ballot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+}
+
+/// A point on the map, in degrees: `lat` from -90 to 90, `lng` from -180 to 180.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Location {
+    pub lat: f64,
+    pub lng: f64,
+}
+
+/// JSON has no NaN, so every deserialized `Location` compares equal to itself.
+impl Eq for Location {}
+
+/// Body of `GET /v1/map-config`, for signed-in Team members.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapConfigResponse {
+    /// What the app needs to load the Google map; `null` when the server has no key or no
+    /// map ID, and the app shows "map not available".
+    pub google: Option<GoogleMapsAccess>,
+    /// The office pin; `null` until an admin sets it with the `admin` CLI.
+    pub office: Option<Location>,
+}
+
+/// A Maps JavaScript API key and the map ID that Advanced Markers need.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoogleMapsAccess {
+    pub api_key: String,
+    pub map_id: String,
 }
 
 /// An open Nomination, with the names a member needs to read it. `GET /v1/nominations`
@@ -249,13 +280,18 @@ pub struct BallotResponse {
 }
 
 /// Body of `POST /v1/places` (answers 201) and `PUT /v1/places/{place_id}` (answers 200),
-/// both with the resulting [`Place`]. A Place needs a name and at least one Service.
+/// both with the resulting [`Place`]. A Place needs a name and at least one Service; a
+/// location out of range answers 400 `bad_request`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceInput {
     pub name: String,
     pub walk_minutes: u32,
     pub services: Vec<Service>,
     pub served_restriction_ids: Vec<String>,
+    /// Absent or `null` stores no location: an edit sends the current location back to
+    /// keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
 }
 
 /// Body of every error response.
@@ -316,6 +352,22 @@ pub fn fixture(name: &str) -> &'static str {
         "place_input.json" => include_str!("../fixtures/place_input.json"),
         "place_response.json" => include_str!("../fixtures/place_response.json"),
         "places_response.json" => include_str!("../fixtures/places_response.json"),
+        "place_input_with_location.json" => {
+            include_str!("../fixtures/place_input_with_location.json")
+        }
+        "place_response_with_location.json" => {
+            include_str!("../fixtures/place_response_with_location.json")
+        }
+        "map_config_configured.json" => include_str!("../fixtures/map_config_configured.json"),
+        "map_config_configured_no_office.json" => {
+            include_str!("../fixtures/map_config_configured_no_office.json")
+        }
+        "map_config_not_configured.json" => {
+            include_str!("../fixtures/map_config_not_configured.json")
+        }
+        "map_config_not_configured_with_office.json" => {
+            include_str!("../fixtures/map_config_not_configured_with_office.json")
+        }
         "create_nomination_request.json" => {
             include_str!("../fixtures/create_nomination_request.json")
         }

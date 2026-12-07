@@ -8,7 +8,7 @@ use luncher_core::lunch::{
     Attendee, Format, Lunch, LunchDate, LunchRecord, LunchResult, LunchStatus, Vote,
 };
 use luncher_core::nominations::{Nomination, NominationId, NominationStatus};
-use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
+use luncher_core::places::{Location, Place, PlaceId, Restriction, RestrictionId};
 use serde::Deserialize;
 use worker::js_sys::{self, Function, Reflect};
 use worker::wasm_bindgen::{self, JsCast, JsValue};
@@ -144,6 +144,8 @@ struct PlaceRow {
     walk_minutes: u32,
     services: String,
     served_restriction_ids: String,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -179,8 +181,8 @@ fn nomination_status(status: NominationStatus) -> &'static str {
     }
 }
 
-const SELECT_PLACE: &str =
-    "SELECT id, name, walk_minutes, services, served_restriction_ids FROM place";
+const SELECT_PLACE: &str = "SELECT id, name, walk_minutes, services, served_restriction_ids, \
+     latitude, longitude FROM place";
 
 fn corrupt(what: &str) -> StoreError {
     let error = StoreError(format!("a stored {what} breaks its rules"));
@@ -197,14 +199,41 @@ fn place_from_row(row: PlaceRow) -> Result<Place, StoreError> {
         serde_json::from_str(&row.services).map_err(|_| corrupt("Place"))?;
     let served: Vec<String> =
         serde_json::from_str(&row.served_restriction_ids).map_err(|_| corrupt("Place"))?;
-    Place::new(
+    let place = Place::new(
         PlaceId::new(row.id),
         &row.name,
         row.walk_minutes,
         services.into_iter().map(service_from_wire).collect(),
         served.into_iter().map(RestrictionId::new).collect(),
     )
-    .map_err(|_| corrupt("Place"))
+    .map_err(|_| corrupt("Place"))?;
+    let location = stored_location(row.latitude, row.longitude, "Place")?;
+    Ok(place.with_location(location))
+}
+
+/// The Location two nullable columns hold: `None` when both are null, an error when only
+/// one is or a value is out of range.
+fn stored_location(
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    what: &str,
+) -> Result<Option<Location>, StoreError> {
+    match (latitude, longitude) {
+        (None, None) => Ok(None),
+        (Some(lat), Some(lng)) => Location::new(lat, lng).map(Some).map_err(|_| corrupt(what)),
+        _ => Err(corrupt(what)),
+    }
+}
+
+/// `location` as the values of a latitude and a longitude column.
+fn location_values(location: Option<Location>) -> [JsValue; 2] {
+    match location {
+        Some(location) => [
+            JsValue::from_f64(location.lat()),
+            JsValue::from_f64(location.lng()),
+        ],
+        None => [JsValue::NULL, JsValue::NULL],
+    }
 }
 
 impl PlaceStore for D1Places {
@@ -373,13 +402,15 @@ impl PlaceStore for D1Places {
             .map(service_to_wire)
             .collect();
         let served: Vec<&str> = place.served().iter().map(RestrictionId::as_str).collect();
+        let [latitude, longitude] = location_values(place.location());
         self.0
             .prepare(
-                "INSERT INTO place (id, name, walk_minutes, services, served_restriction_ids) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                "INSERT INTO place (id, name, walk_minutes, services, served_restriction_ids, \
+                 latitude, longitude) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
                  ON CONFLICT (id) DO UPDATE SET name = excluded.name, \
                  walk_minutes = excluded.walk_minutes, services = excluded.services, \
-                 served_restriction_ids = excluded.served_restriction_ids",
+                 served_restriction_ids = excluded.served_restriction_ids, \
+                 latitude = excluded.latitude, longitude = excluded.longitude",
             )
             .bind(&[
                 JsValue::from_str(place.id().as_str()),
@@ -387,6 +418,8 @@ impl PlaceStore for D1Places {
                 JsValue::from_f64(f64::from(place.walk_minutes())),
                 JsValue::from_str(&serde_json::to_string(&services).expect("services serialize")),
                 JsValue::from_str(&serde_json::to_string(&served).expect("ids serialize")),
+                latitude,
+                longitude,
             ])
             .map_err(store_error)?
             .run()

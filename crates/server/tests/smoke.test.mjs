@@ -175,7 +175,7 @@ test("a removed account can no longer use its session", { timeout: 600_000 }, as
   assert.equal((await me.json()).code, "unauthorized");
 });
 
-test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => {
+test("Restrictions and Places, with their locations, persist in D1", { timeout: 600_000 }, async () => {
   const session = await adaSession();
   const call = (method, path, body) =>
     fetch(`${baseUrl}${path}`, {
@@ -197,13 +197,20 @@ test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => 
   assert.deepEqual(await (await call("PUT", mine, ids)).json(), ids);
   assert.deepEqual(await (await call("GET", mine)).json(), ids);
 
-  const input = { name: "Green Bowl", walk_minutes: 7, services: ["dine_in", "takeaway"], served_restriction_ids: [restriction.id] };
+  const input = {
+    name: "Green Bowl", walk_minutes: 7, services: ["dine_in", "takeaway"], served_restriction_ids: [restriction.id],
+    location: { lat: 43.6455, lng: -79.3951 },
+  };
   const created = await call("POST", "/v1/places", input);
   assert.equal(created.status, 201);
   const place = await created.json();
   assert.deepEqual(place, { id: place.id, ...input });
+  assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...input }]);
+  const outOfRange = await call("POST", "/v1/places", { ...input, location: { lat: 91, lng: 0 } });
+  assert.equal(outOfRange.status, 400);
 
-  const edit = { ...input, walk_minutes: 4, services: ["delivery"], served_restriction_ids: [] };
+  const { location: _, ...withoutLocation } = input;
+  const edit = { ...withoutLocation, walk_minutes: 4, services: ["delivery"], served_restriction_ids: [] };
   const edited = await call("PUT", `/v1/places/${place.id}`, edit);
   assert.equal(edited.status, 200);
   assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...edit }]);

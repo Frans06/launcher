@@ -3,6 +3,7 @@
 use luncher_api::{Member, SignInRequest};
 use luncher_core::Timestamp;
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 
 use crate::api_client::{ApiClient, ApiError};
 
@@ -25,6 +26,59 @@ pub trait SessionStore {
 
 /// The [`SessionStore`] the app registers in Tauri managed state.
 pub type SharedSessionStore = Box<dyn SessionStore + Send + Sync>;
+
+/// A [`SessionStore`] that keeps the last answer of `inner` in memory, so the keychain is
+/// read once per run. A failed read is not kept; a failed write leaves the memory as it was.
+pub struct CachedSessionStore<S> {
+    inner: S,
+    cached: Mutex<Option<Option<StoredSession>>>,
+}
+
+impl<S: SessionStore> CachedSessionStore<S> {
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            cached: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn inner(&self) -> &S {
+        &self.inner
+    }
+
+    fn cached(&self) -> std::sync::MutexGuard<'_, Option<Option<StoredSession>>> {
+        self.cached
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl<S: SessionStore> SessionStore for CachedSessionStore<S> {
+    fn load(&self) -> Result<Option<StoredSession>, String> {
+        let mut cached = self.cached();
+        if let Some(session) = cached.as_ref() {
+            return Ok(session.clone());
+        }
+        let session = self.inner.load()?;
+        *cached = Some(session.clone());
+        Ok(session)
+    }
+
+    fn save(&self, session: &StoredSession) -> Result<(), String> {
+        let mut cached = self.cached();
+        self.inner.save(session)?;
+        *cached = Some(Some(session.clone()));
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        let mut cached = self.cached();
+        self.inner.clear()?;
+        *cached = Some(None);
+        Ok(())
+    }
+}
 
 /// [`SessionStore`] in the OS keychain (macOS Keychain, Windows Credential Manager, Secret
 /// Service on Linux), as one entry holding the session as JSON.
@@ -374,5 +428,56 @@ mod tests {
                 "member": {"id": "member-1", "name": "Ada", "email": "ada@example.test"}
             })
         );
+    }
+
+    #[test]
+    fn the_cached_store_reads_the_keychain_once() {
+        let store = CachedSessionStore::new(FakeSessionStore::holding(stored(NOW_MS + 1)));
+
+        assert_eq!(store.load(), Ok(Some(stored(NOW_MS + 1))));
+        assert_eq!(store.load(), Ok(Some(stored(NOW_MS + 1))));
+
+        assert_eq!(*store.inner().loads.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn the_cached_store_answers_with_what_it_saved_and_cleared() {
+        let store = CachedSessionStore::new(FakeSessionStore::default());
+
+        store.save(&stored(NOW_MS + 1)).unwrap();
+        assert_eq!(store.load(), Ok(Some(stored(NOW_MS + 1))));
+        assert_eq!(store.inner().stored(), Some(stored(NOW_MS + 1)));
+
+        store.clear().unwrap();
+        assert_eq!(store.load(), Ok(None));
+        assert_eq!(store.inner().stored(), None);
+        assert_eq!(*store.inner().loads.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn the_cached_store_reads_again_after_a_failed_read() {
+        let store = CachedSessionStore::new(FakeSessionStore {
+            failing: true,
+            ..FakeSessionStore::default()
+        });
+
+        assert!(store.load().is_err());
+        assert!(store.load().is_err());
+
+        assert_eq!(*store.inner().loads.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn the_cached_store_keeps_its_answer_when_a_write_fails() {
+        let store = CachedSessionStore::new(FakeSessionStore {
+            failing_writes: true,
+            ..FakeSessionStore::holding(stored(NOW_MS + 1))
+        });
+        store.load().unwrap();
+
+        assert!(store.save(&stored(NOW_MS + 2)).is_err());
+        assert!(store.clear().is_err());
+
+        assert_eq!(store.load(), Ok(Some(stored(NOW_MS + 1))));
     }
 }

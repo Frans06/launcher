@@ -74,23 +74,33 @@ impl ApiClient for FakeApiClient {
     }
 }
 
-/// An in-memory keychain entry. `failing` makes every call fail.
+/// An in-memory keychain entry. `failing` makes every call fail, `failing_writes` makes
+/// `save` and `clear` fail; `loads` counts `load` calls.
 #[derive(Default)]
 pub struct FakeSessionStore {
     pub stored: Mutex<Option<StoredSession>>,
     pub failing: bool,
+    pub failing_writes: bool,
+    pub loads: Mutex<usize>,
 }
 
 impl FakeSessionStore {
     pub fn holding(session: StoredSession) -> Self {
         Self {
             stored: Mutex::new(Some(session)),
-            failing: false,
+            ..Self::default()
         }
     }
 
     pub fn stored(&self) -> Option<StoredSession> {
         self.stored.lock().unwrap().clone()
+    }
+
+    fn check_write(&self) -> Result<(), String> {
+        if self.failing_writes {
+            return Err("keychain refused the write".to_owned());
+        }
+        self.check()
     }
 
     fn check(&self) -> Result<(), String> {
@@ -104,18 +114,19 @@ impl FakeSessionStore {
 
 impl SessionStore for FakeSessionStore {
     fn load(&self) -> Result<Option<StoredSession>, String> {
+        *self.loads.lock().unwrap() += 1;
         self.check()?;
         Ok(self.stored())
     }
 
     fn save(&self, session: &StoredSession) -> Result<(), String> {
-        self.check()?;
+        self.check_write()?;
         *self.stored.lock().unwrap() = Some(session.clone());
         Ok(())
     }
 
     fn clear(&self) -> Result<(), String> {
-        self.check()?;
+        self.check_write()?;
         *self.stored.lock().unwrap() = None;
         Ok(())
     }

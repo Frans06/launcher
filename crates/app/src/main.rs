@@ -31,7 +31,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_autostart::ManagerExt;
 
 use api_client::{ApiClient, HttpApiClient, SharedApiClient};
-use session::{KeychainSessionStore, SessionState, SharedSessionStore};
+use session::{CachedSessionStore, KeychainSessionStore, SessionState, SharedSessionStore};
 
 const DEFAULT_SERVER_URL: &str = match option_env!("LUNCHER_SERVER_URL") {
     Some(url) => url,
@@ -285,7 +285,7 @@ fn main() {
             Some(vec![HIDDEN_ARG]),
         ))
         .manage::<SharedApiClient>(Box::new(HttpApiClient::new(server_url)))
-        .manage::<SharedSessionStore>(Box::new(KeychainSessionStore))
+        .manage::<SharedSessionStore>(Box::new(CachedSessionStore::new(KeychainSessionStore)))
         .invoke_handler(tauri::generate_handler![
             server_status,
             session_state,

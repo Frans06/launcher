@@ -315,3 +315,34 @@ test("a key Google refuses makes the map unavailable", async () => {
   expect(await screen.findByText("Map not available.")).toBeInTheDocument()
   expect(screen.queryByLabelText("Map stand-in")).not.toBeInTheDocument()
 })
+
+test("a map that throws while it is removed does not blank the window", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  const user = await openTab("Places")
+  await user.click(
+    await screen.findByRole("button", { name: "Break the map on removal" })
+  )
+
+  act(() => {
+    ;(window as { gm_authFailure?: () => void }).gm_authFailure?.()
+  })
+
+  expect(await screen.findByText("Map not available.")).toBeInTheDocument()
+  await user.click(screen.getByRole("button", { name: "Edit" }))
+  expect(screen.getByText("Edit Green Bowl")).toBeInTheDocument()
+})
+
+test("an error that is not Google's is not taken for a map failure", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  const user = await openTab("Places")
+  const button = await screen.findByRole("button", {
+    name: "Throw an app error",
+  })
+
+  await expect(user.click(button)).rejects.toThrow(
+    "an error that is not Google's"
+  )
+  expect(screen.queryByText("Map not available.")).not.toBeInTheDocument()
+})

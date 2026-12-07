@@ -2,6 +2,7 @@ import { Leaf, MapPin, PawPrint, Plug, Soup } from "lucide-react"
 
 import { LanaSays } from "@/components/lana"
 import { LunchScreen } from "@/components/lunch-screen"
+import { MapGuard } from "@/components/place-map"
 import { NominationsScreen } from "@/components/nominations-screen"
 import { PlacesScreen } from "@/components/places-screen"
 import { RestrictionsScreen } from "@/components/restrictions-screen"
@@ -132,21 +133,23 @@ export function App() {
           <MemberBar member={state.member} />
           <Tabs defaultValue="lunch" className="min-h-0 w-full flex-1 gap-0">
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-              <TabsContent value="lunch">
-                <LunchScreen member={state.member} />
-              </TabsContent>
-              <TabsContent value="places">
-                <PlacesScreen />
-              </TabsContent>
-              <TabsContent value="nominations">
-                <NominationsScreen member={state.member} />
-              </TabsContent>
-              <TabsContent value="restrictions">
-                <RestrictionsScreen />
-              </TabsContent>
-              <TabsContent value="server">
-                <ServerCard />
-              </TabsContent>
+              <MapGuard>
+                <TabsContent value="lunch">
+                  <LunchScreen member={state.member} />
+                </TabsContent>
+                <TabsContent value="places">
+                  <PlacesScreen />
+                </TabsContent>
+                <TabsContent value="nominations">
+                  <NominationsScreen member={state.member} />
+                </TabsContent>
+                <TabsContent value="restrictions">
+                  <RestrictionsScreen />
+                </TabsContent>
+                <TabsContent value="server">
+                  <ServerCard />
+                </TabsContent>
+              </MapGuard>
             </div>
             <TabsList className="grid h-16! w-full shrink-0 grid-cols-5 gap-0.5 rounded-none border-t-2 border-foreground bg-card p-1">
               {TABS.map(({ value, label, name, Icon }) => (

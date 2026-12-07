@@ -57,27 +57,47 @@ function useAuthFailure(onFail: () => void, active: boolean) {
   }, [onFail, active])
 }
 
-/**
- * Renders nothing once a child throws while rendering, and calls `onError`; the caller
- * then shows its own fallback.
- */
-class MapBoundary extends Component<
-  { onError: () => void; children: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false }
+/** Whether `error` came from Google's Maps JavaScript API, which loads from maps.googleapis.com. */
+function fromGoogleMaps(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /https:\/\/maps\.googleapis\.com\//.test(error.stack ?? "")
+  )
+}
 
-  static getDerivedStateFromError() {
-    return { failed: true }
+class MapErrorBoundary extends Component<
+  { onMapError: () => void; children: ReactNode },
+  { error: unknown }
+> {
+  state = { error: null as unknown }
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
   }
 
   componentDidCatch() {
-    this.props.onError()
+    this.props.onMapError()
+    this.setState({ error: null })
   }
 
   render() {
-    return this.state.failed ? null : this.props.children
+    const { error } = this.state
+    if (error === null) return this.props.children
+    if (fromGoogleMaps(error)) return null
+    throw error
   }
+}
+
+/**
+ * Keeps an error that Google's Maps script throws below it from blanking the window:
+ * records the map as failed and mounts `children` again, so every PlaceMap says "Map not
+ * available.". Google's script can throw while React mounts or removes a map, so this must
+ * stay mounted while maps come and go: put it around all screens that show a PlaceMap.
+ * Any other error goes on to the boundary above.
+ */
+export function MapGuard({ children }: { children: ReactNode }) {
+  const [, fail] = useMapFailure()
+  return <MapErrorBoundary onMapError={fail}>{children}</MapErrorBoundary>
 }
 
 function located(pins: PlaceMapPin[]): MapPin[] {
@@ -93,8 +113,8 @@ const UNAVAILABLE = (
 /**
  * The Google map with the office and every pin that has a location. Says "Map not
  * available." while the server has no Google Maps settings or cannot be reached, and for
- * the rest of the session once the map failed to load, Google refused the key, or the map
- * threw; the rest of the screen does not depend on it.
+ * the rest of the session once the map failed to load, Google refused the key, or Google's
+ * script threw. Render it only inside a MapGuard.
  */
 export function PlaceMap({ pins, picked, onPick }: Props) {
   const config = useMapConfig()
@@ -107,15 +127,13 @@ export function PlaceMap({ pins, picked, onPick }: Props) {
   }
   if (!google || failed) return UNAVAILABLE
   return (
-    <MapBoundary onError={fail}>
-      <GoogleMap
-        access={google}
-        office={config.data?.office ?? null}
-        pins={located(pins)}
-        picked={picked}
-        onPick={onPick}
-        onError={fail}
-      />
-    </MapBoundary>
+    <GoogleMap
+      access={google}
+      office={config.data?.office ?? null}
+      pins={located(pins)}
+      picked={picked}
+      onPick={onPick}
+      onError={fail}
+    />
   )
 }

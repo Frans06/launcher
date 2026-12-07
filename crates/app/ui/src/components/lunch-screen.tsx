@@ -173,7 +173,11 @@ export function LunchScreen({ member, onSignedOut }: Props) {
       .catch((failure) => {
         if (active) setError(errorMessage(failure))
       })
+    // Counts Lunch events, so a reload that started before the latest event drops its
+    // older answer.
+    let events = 0
     const unlisten = listen<LunchEvent>("lunch-event", ({ payload }) => {
+      events += 1
       if (payload.type === "unknown") return
       setToday((current) =>
         current && current.date === payload.lunch.date
@@ -183,9 +187,10 @@ export function LunchScreen({ member, onSignedOut }: Props) {
     })
     // A new events connection may follow a sleep or a network drop: reload what changed.
     const unlistenReconnected = listen("lunch-reconnected", () => {
+      const eventsBefore = events
       load()
         .then((loaded) => {
-          if (!active) return
+          if (!active || events !== eventsBefore) return
           setToday(loaded)
           setError(null)
         })

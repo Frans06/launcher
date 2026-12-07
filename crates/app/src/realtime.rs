@@ -74,13 +74,18 @@ async fn listen_once(app: &AppHandle) {
         return;
     };
     request.headers_mut().insert("authorization", bearer);
-    let mut socket = match tokio_tungstenite::connect_async(request).await {
-        Ok((socket, _)) => socket,
-        Err(error) => {
-            eprintln!("luncher: cannot open the Lunch events: {error}");
-            return;
-        }
-    };
+    let mut socket =
+        match tokio::time::timeout(RETRY, tokio_tungstenite::connect_async(request)).await {
+            Ok(Ok((socket, _))) => socket,
+            Ok(Err(error)) => {
+                eprintln!("luncher: cannot open the Lunch events: {error}");
+                return;
+            }
+            Err(_) => {
+                eprintln!("luncher: the Lunch events did not answer within {RETRY:?}");
+                return;
+            }
+        };
     let _ = app.emit("lunch-reconnected", &date);
     let mut heard_at = Instant::now();
     let mut checked_at = SystemTime::now();

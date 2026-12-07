@@ -143,14 +143,33 @@ fn world_lunch_record() -> luncher_core::lunch::LunchRecord {
 }
 
 #[test]
-fn a_departure_time_that_is_not_in_the_future_is_a_bad_request() {
+fn a_start_inside_the_voting_close_lead_is_a_bad_request() {
     let world = World::with_ada_and_bob();
 
-    let response = command(&world, &world.ada_token(), &start_body(NOW_MS));
+    for departure in [NOW_MS, NOW_MS + 10 * MINUTE] {
+        let response = command(&world, &world.ada_token(), &start_body(departure));
 
-    assert_eq!(response.status, 400);
-    assert_eq!(error_code(&response), ErrorCode::BadRequest);
+        assert_eq!(response.status, 400);
+        assert_eq!(error_code(&response), ErrorCode::BadRequest);
+        assert_eq!(
+            parse::<luncher_api::ErrorBody>(&response).message,
+            "Voting would already be closed. Choose a Departure time more than 10 minutes away."
+        );
+    }
     assert!(world.lunches.lunches.borrow().is_empty());
+}
+
+#[test]
+fn a_start_just_outside_the_voting_close_lead_is_accepted() {
+    let world = World::with_ada_and_bob();
+
+    let response = command(
+        &world,
+        &world.ada_token(),
+        &start_body(NOW_MS + 11 * MINUTE),
+    );
+
+    assert_eq!(response.status, 200);
 }
 
 #[test]

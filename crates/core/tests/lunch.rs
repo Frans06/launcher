@@ -23,6 +23,7 @@ fn start(format: Format) -> Command {
         date: date(),
         format,
         departure_time: at(90),
+        voting_closes_at: at(80),
         started_by: "member-1".to_owned(),
     }
 }
@@ -84,20 +85,36 @@ fn a_second_start_on_the_same_date_is_refused() {
 }
 
 #[test]
-fn a_departure_time_that_is_not_in_the_future_is_refused() {
-    for departure_time in [at(0), at(-5)] {
+fn a_start_is_refused_when_voting_would_already_be_closed() {
+    for (departure, closes) in [(10, 0), (5, -5), (0, -10), (-5, -15)] {
         let command = Command::StartLunch {
             date: date(),
             format: Format::EatOut,
-            departure_time,
+            departure_time: at(departure),
+            voting_closes_at: at(closes),
             started_by: "member-1".to_owned(),
         };
 
         assert_eq!(
             apply_command(None, command, now()),
-            Err(DomainError::DepartureNotInFuture)
+            Err(DomainError::DepartureTooSoon)
         );
     }
+}
+
+#[test]
+fn a_start_is_accepted_while_voting_is_still_open() {
+    let command = Command::StartLunch {
+        date: date(),
+        format: Format::EatOut,
+        departure_time: at(11),
+        voting_closes_at: at(1),
+        started_by: "member-1".to_owned(),
+    };
+
+    let lunch = apply_command(None, command, now()).unwrap();
+
+    assert_eq!(lunch.departure_time(), at(11));
 }
 
 #[test]

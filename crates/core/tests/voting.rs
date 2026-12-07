@@ -25,6 +25,7 @@ fn started(format: Format) -> Lunch {
         date: LunchDate::parse("2026-12-05").unwrap(),
         format,
         departure_time: Timestamp::from_unix_millis(NOW + 90 * MINUTE),
+        voting_closes_at: Timestamp::from_unix_millis(NOW + 80 * MINUTE),
         started_by: "member-1".to_owned(),
     };
     apply_command(None, start, now()).unwrap()

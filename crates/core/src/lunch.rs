@@ -210,10 +210,13 @@ impl Lunch {
 /// A change to the day's Lunch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Refused when `voting_closes_at` is not after `now`. Compute it with
+    /// [`crate::voting::voting_closes_at`].
     StartLunch {
         date: LunchDate,
         format: Format,
         departure_time: Timestamp,
+        voting_closes_at: Timestamp,
         started_by: String,
     },
     SetFormat {
@@ -246,7 +249,8 @@ pub enum DomainError {
     AlreadyStarted,
     /// The day has no Lunch yet.
     NoLunch,
-    DepartureNotInFuture,
+    /// Voting for a Lunch with this Departure time would already be closed.
+    DepartureTooSoon,
     /// The first Vote locked the Format.
     FormatLocked,
     /// Voting closed.
@@ -269,11 +273,12 @@ pub fn apply_command(
                 date,
                 format,
                 departure_time,
+                voting_closes_at,
                 started_by,
             },
         ) => {
-            if departure_time <= now {
-                return Err(DomainError::DepartureNotInFuture);
+            if voting_closes_at <= now {
+                return Err(DomainError::DepartureTooSoon);
             }
             return Ok(Lunch::restore(LunchRecord {
                 date,

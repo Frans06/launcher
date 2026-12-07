@@ -9,7 +9,7 @@ use luncher_core::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
 
 use luncher_core::ballot::Visit;
-use luncher_core::ballot::{self, Ballot, CandidateSource};
+use luncher_core::ballot::{self, Ballot, CandidateSource, Settings};
 use luncher_core::lunch::{
     self, Command, DomainError, Format, Lunch, LunchDate, LunchResult, LunchStatus,
 };
@@ -242,10 +242,17 @@ where
     ) -> Result<Response, Response> {
         let body: api::LunchCommand = parse_body(request)?;
         let current = self.ports.lunches.find_lunch(&date).await.map_err(store)?;
-        let command = command_from_wire(body, date, member);
+        let settings = self.ports.lunches.settings().await.map_err(store)?;
+        let command = command_from_wire(body, date, member, &settings);
         let starting = matches!(command, Command::StartLunch { .. });
         let now = self.ports.clock.now();
-        let next = lunch::apply_command(current.as_ref(), command, now).map_err(refusal)?;
+        let next =
+            lunch::apply_command(current.as_ref(), command, now).map_err(
+                |refused| match refused {
+                    DomainError::DepartureTooSoon => departure_too_soon(&settings),
+                    refused => refusal(refused),
+                },
+            )?;
         if current.as_ref() == Some(&next) {
             let lunch = self.lunch_to_wire(&next).await?;
             return Ok(json(200, &api::LunchResponse { lunch: Some(lunch) }));
@@ -352,17 +359,26 @@ fn max_walk_minutes(query: Option<&str>) -> Result<Option<u32>, Response> {
         .map_err(|_| bad_request("max_walk_minutes must be a whole number of minutes"))
 }
 
-fn command_from_wire(command: api::LunchCommand, date: LunchDate, member: &Account) -> Command {
+fn command_from_wire(
+    command: api::LunchCommand,
+    date: LunchDate,
+    member: &Account,
+    settings: &Settings,
+) -> Command {
     match command {
         api::LunchCommand::StartLunch {
             format,
             departure_time_ms,
-        } => Command::StartLunch {
-            date,
-            format: format_from_wire(format),
-            departure_time: Timestamp::from_unix_millis(departure_time_ms),
-            started_by: member.id.clone(),
-        },
+        } => {
+            let departure_time = Timestamp::from_unix_millis(departure_time_ms);
+            Command::StartLunch {
+                date,
+                format: format_from_wire(format),
+                departure_time,
+                voting_closes_at: voting::voting_closes_at(departure_time, settings),
+                started_by: member.id.clone(),
+            }
+        }
         api::LunchCommand::SetFormat { format } => Command::SetFormat {
             format: format_from_wire(format),
         },
@@ -380,6 +396,13 @@ fn command_from_wire(command: api::LunchCommand, date: LunchDate, member: &Accou
     }
 }
 
+fn departure_too_soon(settings: &Settings) -> Response {
+    bad_request(&format!(
+        "Voting would already be closed. Choose a Departure time more than {} minutes away.",
+        settings.voting_close_lead_minutes
+    ))
+}
+
 fn refusal(refused: DomainError) -> Response {
     match refused {
         DomainError::AlreadyStarted => error(
@@ -388,8 +411,8 @@ fn refusal(refused: DomainError) -> Response {
             "Someone already started today's Lunch.",
         ),
         DomainError::NoLunch => error(404, ErrorCode::NotFound, "Nobody started this Lunch yet."),
-        DomainError::DepartureNotInFuture => {
-            bad_request("The Departure time must be in the future.")
+        DomainError::DepartureTooSoon => {
+            bad_request("Voting would already be closed. Choose a later Departure time.")
         }
         DomainError::FormatLocked => error(
             409,

@@ -81,10 +81,27 @@ check: ui-check
     npm run smoke
     cargo build --release --locked -p luncher-app --features custom-protocol
 
-# Build unsigned installers for this OS into target/release/bundle. `url` is the server the app uses.
-bundle url="http://127.0.0.1:8787":
+# Build installers into target/release/bundle for server `url`, signed with macOS `identity` or ad hoc
+bundle url="http://127.0.0.1:8787" identity=(env("APPLE_SIGNING_IDENTITY", "")):
     cd {{ui}} && bun run build
-    cd crates/app && LUNCHER_SERVER_URL="{{url}}" npx tauri build --features custom-protocol
+    cd crates/app && {{ if identity == "" { "" } else { "APPLE_SIGNING_IDENTITY=" + quote(identity) } }} LUNCHER_SERVER_URL={{ quote(url) }} npx tauri build --features custom-protocol
+
+# Create the self-signed macOS code-signing identity `name` in `keychain` once, for `just bundle`
+signing-identity name="Luncher Local" keychain=(env("HOME") + "/Library/Keychains/login.keychain-db"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if security find-identity -p codesigning {{ quote(keychain) }} | grep -qF {{ quote('"' + name + '"') }}; then
+        echo "The identity" {{ quote(name) }} "already exists."; exit 0
+    fi
+    dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+    pass=$(openssl rand -hex 16)
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj {{ quote("/CN=" + name) }} \
+        -addext "extendedKeyUsage=critical,codeSigning" -addext "keyUsage=critical,digitalSignature" \
+        -addext "basicConstraints=critical,CA:false" -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+    openssl pkcs12 -export -legacy -inkey "$dir/key.pem" -in "$dir/cert.pem" -out "$dir/id.p12" -passout "pass:$pass" 2>/dev/null \
+        || openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -out "$dir/id.p12" -passout "pass:$pass"
+    security import "$dir/id.p12" -k {{ quote(keychain) }} -P "$pass" -T /usr/bin/codesign >/dev/null
+    security find-identity -p codesigning {{ quote(keychain) }} | grep -F {{ quote('"' + name + '"') }}
 
 # Run the admin CLI on the local D1, e.g. `just admin remove --email a@b.test`.
 admin *args:

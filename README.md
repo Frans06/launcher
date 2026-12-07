@@ -31,8 +31,10 @@ just smoke     # the Cloudflare smoke test
 just ui-check  # frontend typecheck, lint, tests and build
 just ui-test   # frontend tests in watch mode
 just check     # every check CI runs; run it before you push
-just bundle    # unsigned installers for this OS in target/release/bundle
+just bundle    # ad-hoc signed installers for this OS in target/release/bundle
 just bundle https://luncher.example.test  # the same, for another server
+just signing-identity                     # once: a self-signed "Luncher Local" identity (macOS)
+just bundle http://127.0.0.1:8787 "Luncher Local"  # installers signed with it
 just admin create --name Ada --email ada@example.test
 ```
 
@@ -92,6 +94,7 @@ The `Release` workflow (`.github/workflows/release.yml`) builds the installers: 
 
 - Set the repository variable `LUNCHER_SERVER_URL` to the deployed server first; without it the installed app talks to `http://127.0.0.1:8787` and the build warns.
 - macOS builds are signed and notarized when the secrets `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific) and `APPLE_TEAM_ID` exist.
+- Local macOS builds: an ad-hoc signed app gets a new code signature on each build, so the keychain asks again for the saved session ("Always Allow" keeps only for that build). Run `just signing-identity` once; it adds a self-signed "Luncher Local" code-signing identity to the login keychain. Then `just bundle <url> "Luncher Local"` (or `APPLE_SIGNING_IDENTITY="Luncher Local" just bundle`) signs every build the same way, and one "Always Allow" lasts. The first signing can ask to let `codesign` use the key. The identity is for this Mac only: other Macs still see an unsigned app.
 - Windows builds are signed when `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` exist.
 - The release notes say which builds are unsigned. Unsigned builds show an OS warning on first launch; the [manual checklist](./docs/qa/manual-checklist.md) says how to open them.
 

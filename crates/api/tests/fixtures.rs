@@ -50,9 +50,9 @@ fn unauthorized_error_round_trips() {
 #[test]
 fn an_error_code_from_a_newer_server_still_deserializes() {
     let body: ErrorBody =
-        serde_json::from_str(r#"{"code":"rate_limited","message":"Slow down."}"#).unwrap();
+        serde_json::from_str(r#"{"code":"maintenance","message":"Back soon."}"#).unwrap();
     assert_eq!(body.code, luncher_api::ErrorCode::Unknown);
-    assert_eq!(body.message, "Slow down.");
+    assert_eq!(body.message, "Back soon.");
 }
 
 #[test]
@@ -77,6 +77,7 @@ fn new_error_fixtures_round_trip() {
         ("error_forbidden_nomination.json", ErrorCode::Forbidden),
         ("error_not_found.json", ErrorCode::NotFound),
         ("error_conflict.json", ErrorCode::Conflict),
+        ("error_rate_limited.json", ErrorCode::RateLimited),
     ] {
         round_trips::<ErrorBody>(name);
         assert_eq!(

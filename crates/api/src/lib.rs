@@ -284,6 +284,8 @@ pub enum ErrorCode {
     NotFound,
     /// The request clashes with existing data, for example a duplicate Restriction name.
     Conflict,
+    /// Too many attempts in a short time; the client may retry later.
+    RateLimited,
     #[serde(other)]
     Unknown,
 }
@@ -304,6 +306,7 @@ pub fn fixture(name: &str) -> &'static str {
         "error_forbidden.json" => include_str!("../fixtures/error_forbidden.json"),
         "error_not_found.json" => include_str!("../fixtures/error_not_found.json"),
         "error_conflict.json" => include_str!("../fixtures/error_conflict.json"),
+        "error_rate_limited.json" => include_str!("../fixtures/error_rate_limited.json"),
         "restrictions_response.json" => include_str!("../fixtures/restrictions_response.json"),
         "create_restriction_request.json" => {
             include_str!("../fixtures/create_restriction_request.json")

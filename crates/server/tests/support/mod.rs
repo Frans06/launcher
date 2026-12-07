@@ -14,7 +14,7 @@ use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
 use luncher_server::application::{Application, Method, Ports, Request, Response};
 use luncher_server::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
-    StoreError,
+    SignInLimiter, StoreError,
 };
 
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -298,6 +298,22 @@ impl LunchStore for FakeLunches {
     }
 }
 
+/// Records each sign-in attempt it is asked about. `refusing` refuses every attempt.
+#[derive(Clone, Default)]
+pub struct FakeSignInLimiter {
+    pub attempts: Rc<RefCell<Vec<(Option<String>, String)>>>,
+    pub refusing: Rc<Cell<bool>>,
+}
+
+impl SignInLimiter for FakeSignInLimiter {
+    async fn allow(&self, client: Option<&str>, email: &str) -> bool {
+        self.attempts
+            .borrow_mut()
+            .push((client.map(str::to_owned), email.to_owned()));
+        !self.refusing.get()
+    }
+}
+
 /// Records every event it is asked to send.
 #[derive(Clone, Default)]
 pub struct RecordingNotifier {
@@ -318,6 +334,7 @@ pub type App = Application<
     FakePlaces,
     FakeLunches,
     RecordingNotifier,
+    FakeSignInLimiter,
 >;
 
 pub struct World {
@@ -328,6 +345,7 @@ pub struct World {
     pub lunches: FakeLunches,
     pub notifier: RecordingNotifier,
     pub passwords: PlainHasher,
+    pub sign_in_limiter: FakeSignInLimiter,
 }
 
 impl World {
@@ -345,6 +363,7 @@ impl World {
             ..FakeLunches::default()
         };
         let notifier = RecordingNotifier::default();
+        let sign_in_limiter = FakeSignInLimiter::default();
         let app = Application::new(Ports {
             clock: FakeClock(now.clone()),
             ids: SeqIds::default(),
@@ -353,6 +372,7 @@ impl World {
             lunches: lunches.clone(),
             notifier: notifier.clone(),
             passwords: passwords.clone(),
+            sign_in_limiter: sign_in_limiter.clone(),
             session_key,
         });
         Self {
@@ -363,6 +383,7 @@ impl World {
             places,
             lunches,
             notifier,
+            sign_in_limiter,
         }
     }
 
@@ -381,8 +402,16 @@ impl World {
             method: Method::Post,
             path: "/v1/sign-in".to_owned(),
             query: None,
+            client: None,
             authorization: None,
             body: Some(body.to_owned()),
+        })
+    }
+
+    pub fn sign_in_from(&self, client: &str, body: &str) -> Response {
+        self.send(Request {
+            client: Some(client.to_owned()),
+            ..request_with_body(Method::Post, "/v1/sign-in", body)
         })
     }
 
@@ -391,6 +420,7 @@ impl World {
             method: Method::Get,
             path: "/v1/me".to_owned(),
             query: None,
+            client: None,
             authorization: authorization.map(str::to_owned),
             body: None,
         })
@@ -436,6 +466,7 @@ impl World {
             method,
             path: path.to_owned(),
             query,
+            client: None,
             authorization: Some(format!("Bearer {token}")),
             body: body.map(str::to_owned),
         })
@@ -458,11 +489,19 @@ pub fn ada() -> Account {
     }
 }
 
+pub fn request_with_body(method: Method, path: &str, body: &str) -> Request {
+    Request {
+        body: Some(body.to_owned()),
+        ..request(method, path)
+    }
+}
+
 pub fn request(method: Method, path: &str) -> Request {
     Request {
         method,
         path: path.to_owned(),
         query: None,
+        client: None,
         authorization: None,
         body: None,
     }

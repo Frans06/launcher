@@ -6,7 +6,7 @@ use luncher_api::{
 
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
-    normalize_email,
+    SignInLimiter, normalize_email,
 };
 use crate::session;
 
@@ -27,6 +27,8 @@ pub struct Request {
     pub path: String,
     /// URL query string without the `?`, if present.
     pub query: Option<String>,
+    /// IP address of the client, if known.
+    pub client: Option<String>,
     /// Value of the `Authorization` header, if present.
     pub authorization: Option<String>,
     /// Request body as text, if present.
@@ -55,7 +57,7 @@ pub const MAX_SIGN_IN_BODY_LEN: usize = 4096;
 pub const MAX_BODY_LEN: usize = 64 * 1024;
 
 /// Everything [`Application`] depends on.
-pub struct Ports<C, I, A, P, S, L, N> {
+pub struct Ports<C, I, A, P, S, L, N, R> {
     pub clock: C,
     pub ids: I,
     pub accounts: A,
@@ -64,6 +66,8 @@ pub struct Ports<C, I, A, P, S, L, N> {
     pub lunches: L,
     /// Reaches the apps connected to the day of the Lunch this application serves.
     pub notifier: N,
+    /// Counts sign-in attempts before any password work.
+    pub sign_in_limiter: R,
     /// HMAC key that signs session tokens. Changing it signs every member out. A key shorter
     /// than [`MIN_SESSION_KEY_LEN`] bytes, empty included, makes sign-in and every protected
     /// route answer 500; `/health` still answers.
@@ -71,11 +75,11 @@ pub struct Ports<C, I, A, P, S, L, N> {
 }
 
 /// Routes requests. Generic over its ports so tests can inject fakes.
-pub struct Application<C, I, A, P, S, L, N> {
-    pub(crate) ports: Ports<C, I, A, P, S, L, N>,
+pub struct Application<C, I, A, P, S, L, N, R> {
+    pub(crate) ports: Ports<C, I, A, P, S, L, N, R>,
 }
 
-impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
+impl<C, I, A, P, S, L, N, R> Application<C, I, A, P, S, L, N, R>
 where
     C: Clock,
     I: IdGen,
@@ -84,8 +88,9 @@ where
     S: PlaceStore,
     L: LunchStore,
     N: Notifier,
+    R: SignInLimiter,
 {
-    pub fn new(ports: Ports<C, I, A, P, S, L, N>) -> Self {
+    pub fn new(ports: Ports<C, I, A, P, S, L, N, R>) -> Self {
         Self { ports }
     }
 
@@ -154,6 +159,14 @@ where
             return error(400, ErrorCode::BadRequest, "body must be a sign-in request");
         };
         let email = normalize_email(&body.email);
+        if !self
+            .ports
+            .sign_in_limiter
+            .allow(request.client.as_deref(), &email)
+            .await
+        {
+            return rate_limited();
+        }
         let account = match self.ports.accounts.find_by_email(&email).await {
             Ok(account) => account,
             Err(_) => return internal_error(),
@@ -264,6 +277,14 @@ fn invalid_credentials() -> Response {
         401,
         ErrorCode::InvalidCredentials,
         "Email or password is wrong.",
+    )
+}
+
+fn rate_limited() -> Response {
+    error(
+        429,
+        ErrorCode::RateLimited,
+        "Too many sign-in attempts. Try again in a minute.",
     )
 }
 

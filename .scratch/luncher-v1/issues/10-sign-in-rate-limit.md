@@ -1,6 +1,7 @@
 # 10: Sign-in rate limit
 
-Status: needs-triage
+Status: ready-for-agent
+Category: enhancement
 Blocked by: 02
 
 **What to build:** Limit how often `POST /v1/sign-in` runs, so nobody can make the Worker do unlimited argon2 work. Each sign-in attempt, with a known or an unknown email, costs one argon2id verify (m = 19 MiB, t = 2; about 12 ms natively), and that CPU time is billed on the Workers Paid plan. Choose between a Workers Rate Limiting binding in `wrangler.toml` (keyed by client IP and email) and a Cloudflare dashboard rule. A limited request answers 429 with an `ErrorBody` that the app shows on the sign-in screen.
@@ -15,3 +16,4 @@ Blocked by: 02
 ## Comments
 
 - 2026-12-05: Split from ticket 02 by the user's decision on code review finding AD2. Ticket 02 caps the sign-in body at 4 KiB; rate limiting waits for this ticket.
+- 2026-12-07: The user chose a Workers Rate Limiting binding in `wrangler.toml`, checked in code before the argon2 verify. Limits: 5 attempts per 60 s per client IP and email, and 20 attempts per 60 s per client IP. Work goes straight to main, as for tickets 03–09.

@@ -155,3 +155,11 @@ pub trait LunchStore {
 pub trait Notifier {
     fn notify(&self, event: &LunchEvent) -> impl Future<Output = ()>;
 }
+
+/// Limits sign-in attempts, so that no client makes the server do unlimited password work.
+pub trait SignInLimiter {
+    /// Counts one sign-in attempt from `client` (its IP address; `None` when unknown) for
+    /// the normalized `email`. `false` when the attempt is over the limit and must not run.
+    /// A limiter that cannot answer returns `true`.
+    fn allow(&self, client: Option<&str>, email: &str) -> impl Future<Output = bool>;
+}

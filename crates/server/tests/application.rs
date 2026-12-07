@@ -281,3 +281,40 @@ fn sign_in_does_the_dummy_verify_only_for_an_unknown_email() {
     world.sign_in(r#"{"email":"bob@example.test","password":"wrong"}"#);
     assert_eq!(calls(), 1);
 }
+
+#[test]
+fn a_sign_in_over_the_limit_is_refused_without_password_work() {
+    let world = World::with_ada();
+    world.sign_in_limiter.refusing.set(true);
+
+    let known = world.sign_in(&format!(
+        r#"{{"email":"ada@example.test","password":"{ADA_PASSWORD}"}}"#
+    ));
+    let unknown = world.sign_in(r#"{"email":"bob@example.test","password":"x"}"#);
+
+    assert_eq!(known.status, 429);
+    assert_eq!(
+        parse::<ErrorBody>(&known),
+        parse_fixture("error_rate_limited.json")
+    );
+    assert_eq!(unknown, known);
+    assert_eq!(world.passwords.verify_nothing_calls.get(), 0);
+}
+
+#[test]
+fn the_sign_in_limiter_counts_each_attempt_by_client_and_email() {
+    let world = World::with_ada();
+
+    world.sign_in_from(
+        "203.0.113.7",
+        r#"{"email":" Ada@Example.test ","password":"wrong"}"#,
+    );
+
+    assert_eq!(
+        *world.sign_in_limiter.attempts.borrow(),
+        [(
+            Some("203.0.113.7".to_owned()),
+            "ada@example.test".to_owned()
+        )]
+    );
+}

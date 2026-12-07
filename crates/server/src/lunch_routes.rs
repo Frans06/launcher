@@ -21,10 +21,10 @@ use crate::application::{Application, Request, Response, error, json, parse_body
 use crate::places_routes::{bad_request, place_to_wire, store};
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
-    StoreError,
+    SignInLimiter, StoreError,
 };
 
-impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
+impl<C, I, A, P, S, L, N, R> Application<C, I, A, P, S, L, N, R>
 where
     C: Clock,
     I: IdGen,
@@ -33,6 +33,7 @@ where
     S: PlaceStore,
     L: LunchStore,
     N: Notifier,
+    R: SignInLimiter,
 {
     /// `GET /v1/lunches/{date}` when `member` is `None`, otherwise
     /// `POST /v1/lunches/{date}/commands` sent by `member`.

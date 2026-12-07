@@ -13,10 +13,10 @@ use crate::application::{
 };
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
-    StoreError,
+    SignInLimiter, StoreError,
 };
 
-impl<C, I, A, P, S, L, N> Application<C, I, A, P, S, L, N>
+impl<C, I, A, P, S, L, N, R> Application<C, I, A, P, S, L, N, R>
 where
     C: Clock,
     I: IdGen,
@@ -25,6 +25,7 @@ where
     S: PlaceStore,
     L: LunchStore,
     N: Notifier,
+    R: SignInLimiter,
 {
     /// Answers an authenticated request to `/v1/restrictions`, `/v1/members/{id}/restrictions`,
     /// `/v1/nominations`, `/v1/nominations/{id}`,

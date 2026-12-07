@@ -23,7 +23,8 @@ use crate::application::{
 use crate::password::Argon2Hasher;
 use crate::places_routes::{service_from_wire, service_to_wire};
 use crate::ports::{
-    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PlaceStore, StoreError,
+    Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PlaceStore, SignInLimiter,
+    StoreError,
 };
 
 /// Reads the time from the JavaScript `Date`.
@@ -766,8 +767,47 @@ impl Notifier for SocketNotifier {
     }
 }
 
-type WorkerApplication<N> =
-    Application<WorkerClock, WorkerIdGen, D1Accounts, Argon2Hasher, D1Places, D1Lunches, N>;
+/// Counts sign-in attempts with the Workers Rate Limiting bindings `SIGN_IN_EMAIL_LIMIT`,
+/// keyed by client IP and email, and `SIGN_IN_IP_LIMIT`, keyed by client IP. Their limits
+/// live in `wrangler.toml`.
+struct WorkerSignInLimiter(Env);
+
+impl WorkerSignInLimiter {
+    async fn allow_key(&self, binding: &str, key: String) -> bool {
+        let outcome = match self.0.rate_limiter(binding) {
+            Ok(limiter) => limiter.limit(key).await,
+            Err(error) => Err(error),
+        };
+        outcome.map_or_else(
+            |error| {
+                console_error!("sign-in limiter {binding}: {error}");
+                true
+            },
+            |outcome| outcome.success,
+        )
+    }
+}
+
+impl SignInLimiter for WorkerSignInLimiter {
+    async fn allow(&self, client: Option<&str>, email: &str) -> bool {
+        let client = client.unwrap_or("unknown");
+        self.allow_key("SIGN_IN_IP_LIMIT", client.to_owned()).await
+            && self
+                .allow_key("SIGN_IN_EMAIL_LIMIT", format!("{client} {email}"))
+                .await
+    }
+}
+
+type WorkerApplication<N> = Application<
+    WorkerClock,
+    WorkerIdGen,
+    D1Accounts,
+    Argon2Hasher,
+    D1Places,
+    D1Lunches,
+    N,
+    WorkerSignInLimiter,
+>;
 
 fn application<N: Notifier>(env: &Env, notifier: N) -> worker::Result<WorkerApplication<N>> {
     Ok(Application::new(Ports {
@@ -778,6 +818,7 @@ fn application<N: Notifier>(env: &Env, notifier: N) -> worker::Result<WorkerAppl
         places: D1Places(env.d1("DB")?),
         lunches: D1Lunches(env.d1("DB")?),
         notifier,
+        sign_in_limiter: WorkerSignInLimiter(env.clone()),
         session_key: session_key(env),
     }))
 }
@@ -791,6 +832,7 @@ async fn serve<N: Notifier>(
         method: method(req.method()),
         path: req.path(),
         query: req.url()?.query().map(str::to_owned),
+        client: req.headers().get("cf-connecting-ip")?,
         authorization: req.headers().get("authorization")?,
         body: (!body.is_empty()).then_some(body),
     };
@@ -877,6 +919,7 @@ impl DurableObject for LunchRoom {
                 method: Method::Get,
                 path: req.path(),
                 query: None,
+                client: None,
                 authorization: req.headers().get("authorization")?,
                 body: None,
             };

@@ -121,6 +121,13 @@ async function signIn(email, password) {
   });
 }
 
+/** One session for Ada, shared by the tests, so they stay under the sign-in rate limit. */
+let adaSessionPromise;
+function adaSession() {
+  adaSessionPromise ??= signIn("ada@example.test", adaPassword).then((response) => response.json());
+  return adaSessionPromise;
+}
+
 test("an account the admin CLI created signs in and reads /v1/me", { timeout: 600_000 }, async () => {
   const signIn200 = await signIn("Ada@Example.test", adaPassword);
   assert.equal(signIn200.status, 200);
@@ -142,6 +149,15 @@ test("a wrong password and a missing token are refused", { timeout: 600_000 }, a
   assert.equal((await me.json()).code, "unauthorized");
 });
 
+test("sign-in attempts over the limit answer 429", { timeout: 600_000 }, async () => {
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    assert.equal((await signIn("nobody@example.test", "guess")).status, 401, `attempt ${attempt}`);
+  }
+  const limited = await signIn("nobody@example.test", "guess");
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).code, "rate_limited");
+});
+
 test("a removed account can no longer use its session", { timeout: 600_000 }, async () => {
   runAdmin(["create", "--name", "Bob", "--email", "bob@example.test"]);
   const reset = runAdmin(["reset-password", "--email", "bob@example.test"]);
@@ -160,7 +176,7 @@ test("a removed account can no longer use its session", { timeout: 600_000 }, as
 });
 
 test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => {
-  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const session = await adaSession();
   const call = (method, path, body) =>
     fetch(`${baseUrl}${path}`, {
       method,
@@ -194,7 +210,7 @@ test("Restrictions and Places persist in D1", { timeout: 600_000 }, async () => 
 });
 
 test("Nominations persist in D1 and only open ones are listed", { timeout: 600_000 }, async () => {
-  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const session = await adaSession();
   const call = (method, path, body) =>
     fetch(`${baseUrl}${path}`, {
       method,
@@ -221,7 +237,7 @@ test("Nominations persist in D1 and only open ones are listed", { timeout: 600_0
 });
 
 test("starting a Lunch runs in its Durable Object and reaches a connected app", { timeout: 600_000 }, async () => {
-  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const session = await adaSession();
   const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
   const date = "2026-12-05";
   const lunchUrl = `${baseUrl}/v1/lunches/${date}`;
@@ -271,7 +287,7 @@ test("starting a Lunch runs in its Durable Object and reaches a connected app", 
 });
 
 test("the ballot lists eligible Nominations and filters by Walk time", { timeout: 600_000 }, async () => {
-  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const session = await adaSession();
   const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
   const post = (path, body) => fetch(`${baseUrl}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   // Ada joined today's Lunch and keeps her Restrictions, so the Place must serve them all.
@@ -294,7 +310,7 @@ test("concurrent Votes all count and a connected app hears of each", { timeout: 
     const created = runAdmin(["create", "--name", name, "--email", `${name.toLowerCase()}@example.test`]);
     return { email: `${name.toLowerCase()}@example.test`, password: created.match(/^Password: (\S+)$/m)[1] };
   });
-  const sessions = [await (await signIn("ada@example.test", adaPassword)).json()];
+  const sessions = [await adaSession()];
   for (const { email, password } of others) sessions.push(await (await signIn(email, password)).json());
   const headersOf = (session) => ({ authorization: `Bearer ${session.token}`, "content-type": "application/json" });
   const lunchUrl = `${baseUrl}/v1/lunches/2026-12-05`;
@@ -332,7 +348,7 @@ test("concurrent Votes all count and a connected app hears of each", { timeout: 
 });
 
 test("the voting alarm closes the Lunch and sends the Result", { timeout: 600_000 }, async () => {
-  const session = await (await signIn("ada@example.test", adaPassword)).json();
+  const session = await adaSession();
   const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
   const lunchUrl = `${baseUrl}/v1/lunches/2026-12-07`;
   const post = (body) => fetch(`${lunchUrl}/commands`, { method: "POST", headers, body: JSON.stringify(body) });
@@ -371,4 +387,15 @@ test("the voting alarm closes the Lunch and sends the Result", { timeout: 600_00
     "--command", "SELECT place_id, date FROM visit",
   ]))[0].results;
   assert.deepEqual(visits, [{ place_id: candidate.place.id, date: "2026-12-07" }]);
+});
+
+test("sign-in attempts for many emails from one client answer 429 over the client limit", { timeout: 600_000 }, async () => {
+  let attempts = 0;
+  let response;
+  do {
+    attempts += 1;
+    response = await signIn(`guess-${attempts}@example.test`, "guess");
+  } while (response.status === 401 && attempts <= 20);
+  assert.equal(response.status, 429, `after ${attempts} attempts`);
+  assert.equal((await response.json()).code, "rate_limited");
 });

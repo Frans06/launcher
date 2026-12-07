@@ -28,7 +28,8 @@ Other commands:
 ```sh
 just test      # all native tests
 just smoke     # the Cloudflare smoke test
-just ui-check  # frontend typecheck, lint and build
+just ui-check  # frontend typecheck, lint, tests and build
+just ui-test   # frontend tests in watch mode
 just check     # every check CI runs; run it before you push
 just bundle    # unsigned installers for this OS in target/release/bundle
 just bundle https://luncher.example.test  # the same, for another server
@@ -42,7 +43,7 @@ Needs Rust (pinned in `rust-toolchain.toml`), Node 22+ and Bun. Run `npm ci` onc
 - `cargo test --workspace`: all native tests.
 - `npm run smoke`: builds the Worker, applies D1 migrations to a fresh local D1, creates accounts with the admin CLI, starts `wrangler dev` and checks health, sign-in, `/v1/me`, that Restrictions, Places and Nominations persist in D1, that starting a Lunch runs in its Durable Object and reaches a connected WebSocket, that the ballot filters by Walk time, that eight concurrent Votes all count, and that the voting-close alarm sends the Result, closes the winner's Nomination and records the Visit.
 - Server: in `crates/server`, create `.dev.vars` (git-ignored) holding `SESSION_SECRET=` followed by the output of `openssl rand -hex 32`. Then run `npx wrangler d1 migrations apply DB --local` and `npx wrangler dev` (port 8787). Without a `SESSION_SECRET` of at least 32 bytes, sign-in and every protected route answer 500; `/health` still answers.
-- Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app.
+- Tray app frontend (React, shadcn/ui) lives in `crates/app/ui`. Run `bun install` there once, then `bun run dev` (port 3000) before you start the app. `bun run test` runs its Vitest tests: they render the whole window against an in-memory stand-in for the Tauri commands and events (`src/test/fake-tauri.ts`).
 - Tray app: `cargo run -p luncher-app` loads the frontend from the dev server. `cargo build --release -p luncher-app --features custom-protocol` embeds `crates/app/ui/dist` instead (run `bun run build` first); a release build without the feature fails. `LUNCHER_SERVER_URL` in the environment changes the server address. Its default is `LUNCHER_SERVER_URL` at build time, else `http://127.0.0.1:8787`. Each start of a `custom-protocol` build registers Luncher to start at login; dev builds do not. A login item left by an older dev build still points at `target/debug`: run a `custom-protocol` build once, or remove Luncher in System Settings > General > Login Items.
 
 ## Accounts

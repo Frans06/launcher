@@ -65,9 +65,13 @@ test:
 smoke:
     npm run smoke
 
-# Run the frontend typecheck, lint and production build.
+# Run the frontend typecheck, lint, tests and production build.
 ui-check:
-    cd {{ui}} && bun run typecheck && bun run lint && bun run build
+    cd {{ui}} && bun run typecheck && bun run lint && bun run test && bun run build
+
+# Run the frontend tests in watch mode.
+ui-test:
+    cd {{ui}} && bunx vitest
 
 # Run every check CI runs: format, tests, wasm build, smoke test, frontend and release app build.
 check: ui-check

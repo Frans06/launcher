@@ -44,12 +44,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - name: Frontend typecheck, lint and build
+      - name: Frontend typecheck, lint, tests and build
         working-directory: crates/app/ui
         run: |
           bun install --frozen-lockfile
           bun run typecheck
           bun run lint
+          bun run test
           bun run build
       - name: Install Tauri system libraries
         run: |

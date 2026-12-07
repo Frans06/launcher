@@ -19,7 +19,8 @@ mod session;
 
 use lunch::TodayLunch;
 use luncher_api::{
-    BallotResponse, LunchCommand, MemberRestrictions, Nomination, Place, PlaceInput, Restriction,
+    BallotResponse, LunchCommand, MapConfigResponse, MemberRestrictions, Nomination, Place,
+    PlaceInput, Restriction,
 };
 use places::CommandError;
 use serde::Serialize;
@@ -185,6 +186,14 @@ async fn edit_place(
 }
 
 #[tauri::command]
+async fn map_config(
+    store: State<'_, SharedSessionStore>,
+    client: State<'_, SharedApiClient>,
+) -> Result<MapConfigResponse, CommandError> {
+    places::map_config(store.inner().as_ref(), client.inner().as_ref()).await
+}
+
+#[tauri::command]
 async fn list_nominations(
     store: State<'_, SharedSessionStore>,
     client: State<'_, SharedApiClient>,
@@ -298,6 +307,7 @@ fn main() {
             list_places,
             add_place,
             edit_place,
+            map_config,
             list_nominations,
             nominate,
             withdraw_nomination,

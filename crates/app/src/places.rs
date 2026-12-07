@@ -1,9 +1,9 @@
-//! Places, Nominations, the shared Restriction list and the member's own Restrictions,
-//! called with the session token from the keychain.
+//! Places, Nominations, the shared Restriction list, the member's own Restrictions and the
+//! map settings, called with the session token from the keychain.
 
 use luncher_api::{
-    CreateNominationRequest, CreateRestrictionRequest, MemberRestrictions, Nomination, Place,
-    PlaceInput, Restriction,
+    CreateNominationRequest, CreateRestrictionRequest, MapConfigResponse, MemberRestrictions,
+    Nomination, Place, PlaceInput, Restriction,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -173,6 +173,22 @@ pub async fn withdraw_nomination(
 ) -> Result<(), CommandError> {
     let path = |_: &StoredSession| format!("/v1/nominations/{}", encode_segment(&nomination_id));
     call(store, client, HttpMethod::Delete, path, None::<()>).await
+}
+
+/// What the map needs: the Google Maps key and map ID (`google: null` when the server has
+/// none) and the office location.
+pub async fn map_config(
+    store: &(impl SessionStore + ?Sized),
+    client: &(impl ApiClient + ?Sized),
+) -> Result<MapConfigResponse, CommandError> {
+    call(
+        store,
+        client,
+        HttpMethod::Get,
+        |_| "/v1/map-config".to_owned(),
+        None::<()>,
+    )
+    .await
 }
 
 fn member_restrictions_path(session: &StoredSession) -> String {
@@ -378,6 +394,23 @@ mod tests {
             client.calls(),
             ["send DELETE /v1/nominations/nomination-1 stored-token -"]
         );
+    }
+
+    #[test]
+    fn map_config_asks_the_server_and_parses_each_answer() {
+        for name in [
+            "map_config_configured.json",
+            "map_config_not_configured_with_office.json",
+        ] {
+            let store = FakeSessionStore::holding(session());
+            let client = answering(200, fixture(name));
+
+            let config = block_on(map_config(&store, &client)).unwrap();
+
+            let expected: MapConfigResponse = serde_json::from_str(fixture(name)).unwrap();
+            assert_eq!(config, expected, "{name}");
+            assert_eq!(client.calls(), ["send GET /v1/map-config stored-token -"]);
+        }
     }
 
     #[test]

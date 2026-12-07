@@ -95,23 +95,33 @@ pub fn notice_for(
     let lunch = match event {
         LunchEvent::LunchStarted { lunch } => lunch,
         LunchEvent::Result { lunch } => {
-            let body = match &lunch.winner {
+            let (title, body) = match &lunch.winner {
                 Some(place) => match lunch.format {
-                    Format::EatOut => format!(
-                        "We go to {}, leaving at {}.",
-                        place.name,
-                        clock(lunch.departure_time_ms)
+                    Format::EatOut => (
+                        "Walkies!",
+                        format!(
+                            "We go to {}, leaving at {}. Lana is already at the door.",
+                            place.name,
+                            clock(lunch.departure_time_ms)
+                        ),
                     ),
-                    Format::OrderIn => format!(
-                        "We order from {}, for {}.",
-                        place.name,
-                        clock(lunch.departure_time_ms)
+                    Format::OrderIn => (
+                        "Food is coming!",
+                        format!(
+                            "We order from {}, for {}. Lana is guarding the door.",
+                            place.name,
+                            clock(lunch.departure_time_ms)
+                        ),
                     ),
                 },
-                None => "No winner today: no Place got an approval.".to_owned(),
+                None => (
+                    "No walkies today",
+                    "No winner today: no Place got an approval. Lana is eating her own kibble."
+                        .to_owned(),
+                ),
             };
             return Some(Notice {
-                title: "Result".to_owned(),
+                title: title.to_owned(),
                 body,
             });
         }
@@ -125,9 +135,9 @@ pub fn notice_for(
         Format::OrderIn => "order in",
     };
     Some(Notice {
-        title: "Lunch started".to_owned(),
+        title: "Lana smells lunch".to_owned(),
         body: format!(
-            "{} started today's Lunch: {format}, leaving at {}. Join to vote.",
+            "{} started today's Lunch: {format}, leaving at {}. Join to vote before Lana starts drooling.",
             lunch.started_by_name,
             clock(lunch.departure_time_ms)
         ),
@@ -248,10 +258,10 @@ mod tests {
 
         let notice = notice_for(&started_event(), "member-2", clock).unwrap();
 
-        assert_eq!(notice.title, "Lunch started");
+        assert_eq!(notice.title, "Lana smells lunch");
         assert_eq!(
             notice.body,
-            "Ada started today's Lunch: eat out, leaving at 12:30. Join to vote."
+            "Ada started today's Lunch: eat out, leaving at 12:30. Join to vote before Lana starts drooling."
         );
         assert_eq!(notice_for(&started_event(), "member-1", clock), None);
     }
@@ -262,8 +272,11 @@ mod tests {
 
         for member in ["member-1", "member-2"] {
             let notice = notice_for(&event, member, |_| "12:30".to_owned()).unwrap();
-            assert_eq!(notice.title, "Result");
-            assert_eq!(notice.body, "We go to Green Bowl, leaving at 12:30.");
+            assert_eq!(notice.title, "Walkies!");
+            assert_eq!(
+                notice.body,
+                "We go to Green Bowl, leaving at 12:30. Lana is already at the door."
+            );
         }
     }
 
@@ -277,7 +290,11 @@ mod tests {
 
         let notice = notice_for(&event, "member-2", |_| "12:30".to_owned()).unwrap();
 
-        assert_eq!(notice.body, "We order from Green Bowl, for 12:30.");
+        assert_eq!(notice.title, "Food is coming!");
+        assert_eq!(
+            notice.body,
+            "We order from Green Bowl, for 12:30. Lana is guarding the door."
+        );
     }
 
     #[test]
@@ -287,8 +304,11 @@ mod tests {
 
         let notice = notice_for(&event, "member-2", |_| "12:30".to_owned()).unwrap();
 
-        assert_eq!(notice.title, "Result");
-        assert_eq!(notice.body, "No winner today: no Place got an approval.");
+        assert_eq!(notice.title, "No walkies today");
+        assert_eq!(
+            notice.body,
+            "No winner today: no Place got an approval. Lana is eating her own kibble."
+        );
     }
 
     #[test]

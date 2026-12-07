@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { LanaSays } from "@/components/lana"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -73,6 +74,9 @@ export function NominationsScreen({ member }: Props) {
 
   return (
     <div className="flex w-full flex-col gap-3">
+      <LanaSays mood="sniffing">
+        Point Lana at a Place and she won&apos;t forget it until it wins.
+      </LanaSays>
       <Card className="w-full">
         <CardHeader>
           <CardTitle>Nominations</CardTitle>

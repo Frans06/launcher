@@ -1,6 +1,7 @@
 import { useForm } from "@tanstack/react-form"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { LanaSays } from "@/components/lana"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -67,73 +68,82 @@ export function RestrictionsScreen() {
   }
 
   return (
-    <Card className="w-full">
-      <CardHeader>
-        <CardTitle>My Restrictions</CardTitle>
-        <CardDescription>
-          Check the Restrictions that apply to you. Only you can change them.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {restrictions.isPending && !failure && (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        )}
-        {restrictions.data?.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            The shared list is empty. Add the first Restriction below.
-          </p>
-        )}
-        <ul className="flex flex-col gap-2">
-          {restrictions.data?.map((restriction) => (
-            <li key={restriction.id} className="flex items-center gap-2">
-              <Checkbox
-                id={`mine-${restriction.id}`}
-                checked={mineIds.includes(restriction.id)}
-                disabled={pending}
-                onCheckedChange={(checked) => toggle(restriction.id, checked)}
-              />
-              <Label htmlFor={`mine-${restriction.id}`}>
-                {restriction.name}
-              </Label>
-            </li>
-          ))}
-        </ul>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            form.handleSubmit().catch(() => {})
-          }}
-          className="flex items-end gap-2"
-        >
-          <form.Field name="name">
-            {(field) => (
-              <div className="flex flex-1 flex-col gap-1.5">
-                <Label htmlFor="new-restriction">Add to the shared list</Label>
-                <Input
-                  id="new-restriction"
-                  placeholder="Halal"
-                  required
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => field.handleChange(event.target.value)}
+    <div className="flex w-full flex-col gap-3">
+      <LanaSays mood="waiting">
+        Lana&apos;s only Restriction is chocolate. What are yours?
+      </LanaSays>
+      <Card className="w-full">
+        <CardHeader>
+          <CardTitle>My Restrictions</CardTitle>
+          <CardDescription>
+            Check the Restrictions that apply to you. Only you can change them.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {restrictions.isPending && !failure && (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          )}
+          {restrictions.data?.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              The shared list is empty. Add the first Restriction below.
+            </p>
+          )}
+          <ul className="flex flex-col gap-2">
+            {restrictions.data?.map((restriction) => (
+              <li key={restriction.id} className="flex items-center gap-2">
+                <Checkbox
+                  id={`mine-${restriction.id}`}
+                  checked={mineIds.includes(restriction.id)}
+                  disabled={pending}
+                  onCheckedChange={(checked) => toggle(restriction.id, checked)}
                 />
-              </div>
-            )}
-          </form.Field>
-          <form.Subscribe selector={(state) => state.values.name.trim() === ""}>
-            {(blank) => (
-              <Button type="submit" disabled={pending || blank}>
-                Add
-              </Button>
-            )}
-          </form.Subscribe>
-        </form>
-        {failure && (
-          <p role="alert" className="text-sm text-destructive">
-            {errorMessage(failure)}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+                <Label htmlFor={`mine-${restriction.id}`}>
+                  {restriction.name}
+                </Label>
+              </li>
+            ))}
+          </ul>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              form.handleSubmit().catch(() => {})
+            }}
+            className="flex items-end gap-2"
+          >
+            <form.Field name="name">
+              {(field) => (
+                <div className="flex flex-1 flex-col gap-1.5">
+                  <Label htmlFor="new-restriction">
+                    Add to the shared list
+                  </Label>
+                  <Input
+                    id="new-restriction"
+                    placeholder="Halal"
+                    required
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                </div>
+              )}
+            </form.Field>
+            <form.Subscribe
+              selector={(state) => state.values.name.trim() === ""}
+            >
+              {(blank) => (
+                <Button type="submit" disabled={pending || blank}>
+                  Add
+                </Button>
+              )}
+            </form.Subscribe>
+          </form>
+          {failure && (
+            <p role="alert" className="text-sm text-destructive">
+              {errorMessage(failure)}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   )
 }

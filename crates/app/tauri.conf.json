@@ -14,7 +14,7 @@
         "label": "main",
         "title": "Luncher",
         "width": 360,
-        "height": 340,
+        "height": 600,
         "resizable": false,
         "visible": false
       }

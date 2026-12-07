@@ -46,8 +46,8 @@ Run this on each OS (macOS, Windows, Linux) with the installers from a `Release`
 ## 5. Notifications
 
 - Allow notifications when the OS asks (macOS: System Settings > Notifications > Luncher).
-- With the window closed, start today's Lunch from the other account: an OS notification "Lunch started" appears. Starting it yourself gives no notification.
-- Vote, then wait for voting to close (10 minutes before the Departure time): every signed-in app shows a "Result" notification naming the Place, or "No winner today".
+- With the window closed, start today's Lunch from the other account: an OS notification "Lana smells lunch" appears. Starting it yourself gives no notification.
+- Vote, then wait for voting to close (10 minutes before the Departure time): every signed-in app shows a "Walkies!" (eat out) or "Food is coming!" (order in) notification naming the Place, or "No walkies today".
 
 ## 6. Reconnect
 

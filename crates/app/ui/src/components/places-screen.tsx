@@ -14,6 +14,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { FieldError } from "@/components/field-error"
+import { LanaSays } from "@/components/lana"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -233,11 +234,16 @@ export function PlacesScreen() {
 
   if (editing !== null) {
     return (
-      <PlaceEditor
-        place={editing === "new" ? null : editing}
-        restrictions={restrictions}
-        onDone={() => setEditing(null)}
-      />
+      <div className="flex w-full flex-col gap-3">
+        <LanaSays mood="sniffing">
+          New smells! Tell Lana everything, she can&apos;t read menus.
+        </LanaSays>
+        <PlaceEditor
+          place={editing === "new" ? null : editing}
+          restrictions={restrictions}
+          onDone={() => setEditing(null)}
+        />
+      </div>
     )
   }
 
@@ -245,61 +251,66 @@ export function PlacesScreen() {
     restrictions.find((restriction) => restriction.id === id)?.name ?? id
 
   return (
-    <Card className="w-full">
-      <CardHeader>
-        <CardTitle>Places</CardTitle>
-        <CardDescription>Where the team can get lunch.</CardDescription>
-        <CardAction>
-          <Button size="sm" onClick={() => setEditing("new")}>
-            Add Place
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {places.isPending && !failure && (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        )}
-        {places.data?.length === 0 && (
-          <p className="text-sm text-muted-foreground">No Places yet.</p>
-        )}
-        <ul className="flex flex-col divide-y">
-          {places.data?.map((place) => (
-            <li
-              key={place.id}
-              className="flex items-start justify-between gap-2 py-2"
-            >
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="truncate font-medium">{place.name}</span>
-                <span className="text-sm text-muted-foreground">
-                  {place.walk_minutes} min walk ·{" "}
-                  {place.services.map(serviceLabel).join(", ")}
-                </span>
-                {place.served_restriction_ids.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {place.served_restriction_ids.map((id) => (
-                      <Badge key={id} variant="secondary">
-                        {restrictionName(id)}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEditing(place)}
+    <div className="flex w-full flex-col gap-3">
+      <LanaSays mood="sniffing">
+        Lana has sniffed every one of these. Twice.
+      </LanaSays>
+      <Card className="w-full">
+        <CardHeader>
+          <CardTitle>Places</CardTitle>
+          <CardDescription>Where the team can get lunch.</CardDescription>
+          <CardAction>
+            <Button size="sm" onClick={() => setEditing("new")}>
+              Add Place
+            </Button>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {places.isPending && !failure && (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          )}
+          {places.data?.length === 0 && (
+            <p className="text-sm text-muted-foreground">No Places yet.</p>
+          )}
+          <ul className="flex flex-col divide-y">
+            {places.data?.map((place) => (
+              <li
+                key={place.id}
+                className="flex items-start justify-between gap-2 py-2"
               >
-                Edit
-              </Button>
-            </li>
-          ))}
-        </ul>
-        {failure && (
-          <p role="alert" className="text-sm text-destructive">
-            {errorMessage(failure)}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="truncate font-medium">{place.name}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {place.walk_minutes} min walk ·{" "}
+                    {place.services.map(serviceLabel).join(", ")}
+                  </span>
+                  {place.served_restriction_ids.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {place.served_restriction_ids.map((id) => (
+                        <Badge key={id} variant="secondary">
+                          {restrictionName(id)}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditing(place)}
+                >
+                  Edit
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {failure && (
+            <p role="alert" className="text-sm text-destructive">
+              {errorMessage(failure)}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   )
 }

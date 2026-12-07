@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query"
 
+import { Lana } from "@/components/lana"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -92,7 +93,7 @@ export function BallotSection({ lunch, member }: Props) {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-end justify-between gap-2">
-        <span className="text-sm font-medium">Ballot</span>
+        <span className="text-base font-extrabold">Ballot</span>
         <div className="flex items-center gap-1.5">
           <Label htmlFor="max-walk" className="text-sm text-muted-foreground">
             Max walk (min)
@@ -127,11 +128,14 @@ export function BallotSection({ lunch, member }: Props) {
         </p>
       )}
       {ballot.data?.candidates.length === 0 && (
-        <p className="text-sm text-muted-foreground">
-          {max === null
-            ? "No Candidates. Nominate a Place that serves every Attendee's Restrictions and fits the Format."
-            : "No Candidates within that Walk time."}
-        </p>
+        <div className="flex items-center gap-2">
+          <Lana mood="sniffing" size={56} />
+          <p className="text-sm text-muted-foreground">
+            {max === null
+              ? "No Candidates. Nominate a Place that serves every Attendee's Restrictions and fits the Format."
+              : "No Candidates within that Walk time."}
+          </p>
+        </div>
       )}
       <ul className="flex flex-col divide-y">
         {ballot.data?.candidates.map((candidate) => {

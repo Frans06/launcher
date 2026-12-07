@@ -1,6 +1,7 @@
 # 11: Place map (Google Maps)
 
 Status: ready-for-agent
+Closed: 2026-12-07
 Blocked by: 06
 
 ## Parent
@@ -71,3 +72,5 @@ The app shows an embedded Google map with a pin for the office and a pin for eac
 ## Comments
 
 - 2026-12-07: The user chose the POC workflow for this ticket, as for tickets 03–10: commits go straight to main, TDD, full gate per commit, one QA pass, no 3-axis code review. Work starts after ticket 10 is committed, because both tickets change the same server files.
+- 2026-12-07: QA found X1: with a key Google rejects, the whole window went blank. Fixed in aa87500 and 27ccc75: MapGuard wraps the tab screens and turns an error from Google's script into "Map not available." The third QA pass on 27ccc75 found no blank window in any run. The user accepted the remaining case, X1-R3, as it is: with a rejected key, about 1 s after a map opens, the screens on the open tab mount again and lose local state (an open Place form, "Show map", the Max walk filter). The open tab stays the same. Reason: it happens only with a wrong key or a used-up quota, the window is short, and the fixes that remove it (an own marker component, or lifting screen state) cost more than the loss.
+- 2026-12-07: Done in 2fd7ea6 (contract, server, D1), 098e1cd (map-config), cbf8884 (admin set-office and clear-office), 1b002b2 (app command), 1220c03 (map in the app, CSP, README, manual checklist), aa87500 and 27ccc75 (X1); CI green. Not verified, because each needs a real Google key and map ID in a release build: real map rendering, pins and their colours, pin details, setting a location with a click on the map, X1 with a valid key, a webview console without CSP errors, and the referrer restriction. Manual checklist step 7 covers them.

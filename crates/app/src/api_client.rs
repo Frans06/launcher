@@ -57,6 +57,8 @@ pub enum ApiError {
     InvalidCredentials,
     /// The session token was refused: the member must sign in again.
     Unauthorized,
+    /// The server refused the request for now because of too many attempts (HTTP 429).
+    RateLimited,
     /// No answer from the server. Carries the transport error.
     Unreachable(String),
     /// The server refused the request and said why. Carries the server's message.
@@ -73,6 +75,9 @@ pub fn parse_response<T: serde::de::DeserializeOwned>(
     if (200..300).contains(&status) {
         return serde_json::from_str(body)
             .map_err(|error| ApiError::Server(format!("unexpected response: {error}")));
+    }
+    if status == 429 {
+        return Err(ApiError::RateLimited);
     }
     match serde_json::from_str::<ErrorBody>(body) {
         Ok(ErrorBody {
@@ -93,6 +98,7 @@ impl std::fmt::Display for ApiError {
         match self {
             ApiError::InvalidCredentials => f.write_str("Email or password is wrong."),
             ApiError::Unauthorized => f.write_str("Your session has ended. Sign in again."),
+            ApiError::RateLimited => f.write_str("Too many attempts. Try again later."),
             ApiError::Unreachable(reason) => write!(f, "Cannot reach the server: {reason}"),
             ApiError::Rejected(message) => f.write_str(message),
             ApiError::Server(message) => write!(f, "The server could not answer: {message}"),
@@ -260,6 +266,19 @@ mod tests {
             response.unwrap_err().to_string(),
             "A Restriction with this name already exists."
         );
+    }
+
+    #[test]
+    fn a_rate_limited_sign_in_says_to_try_again_later() {
+        for body in [fixture("error_rate_limited.json"), "Too Many Requests"] {
+            let response = parse_response::<SignInResponse>(429, body);
+
+            assert_eq!(
+                response.unwrap_err().to_string(),
+                "Too many attempts. Try again later.",
+                "{body}"
+            );
+        }
     }
 
     #[test]

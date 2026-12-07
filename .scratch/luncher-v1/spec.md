@@ -103,6 +103,7 @@ Shared data lives in a Rust monolith on Cloudflare (ADR 0003). An admin creates 
   - **`app`**: the Tauri tray app (Rust side) and its frontend.
   - **`admin`**: a CLI for the admin: create account, remove account, reset password.
 - **Frontend.** The `app` frontend comes from `create-tauri-ui` (upstream `github.com/agmmnn/tauri-ui`, run with `bunx create-tauri-ui@latest`), with the Vite + React adapter, TypeScript, Tailwind and shadcn/ui. Add components with the shadcn CLI. The frontend has no domain rules: it calls the Rust side of `app` through Tauri `invoke` and gets ballots, counts and errors from there. The Rust side owns the `ApiClient`, the WebSocket, the keychain session and OS notifications.
+- **Map.** The app embeds a Google map (Maps JavaScript API through `@vis.gl/react-google-maps`). The Worker keeps the key and map ID and gives them to signed-in Team members through `GET /v1/map-config`. A Place has an optional location; the office location lives in `settings` and only the `admin` CLI (`set-office`, `clear-office`) changes it. Details in ticket 11.
 - **Code style.** Domain logic is pure functions over immutable values: commands go in, new values or errors come out. Use `Result`/`Option`, iterators and enums. Do not use strict FP tools (no effect systems, monad stacks or free monads). Side effects stay at the edges, in `server` and `app`.
 - **Dependency injection.** Each port is a trait: `Clock`, `LunchStore`, `PlaceStore`, `AccountStore`, `Notifier` (realtime fan-out), `PasswordHasher`, `IdGen`. The application layer of `server` gets them through generics or constructor arguments, never through globals. Production wiring uses Cloudflare bindings (D1, Durable Object, `Date`). Tests use in-memory fakes. The `app` crate injects its `ApiClient` and `OsNotifier` the same way.
 - **`core` interface.**
@@ -142,7 +143,7 @@ Shared data lives in a Rust monolith on Cloudflare (ADR 0003). An admin creates 
 - **Seam 2: `server` application layer.** Native `cargo test` that calls the server's request handler with injected in-memory fakes (`LunchStore`, `PlaceStore`, `AccountStore`, a fixed `Clock`, a recording `Notifier`). Cover: every route refuses a missing or bad token; a member cannot change another member's Restrictions or withdraw another member's Nomination; no route writes Lunch, Attendance, Vote or Visit data except through commands; SetFormat after the first Vote and CastVote after close are refused; the second StartLunch on the same date is refused; the close alarm writes the Result, closes Nominations, records the Visit and sends `Result`; no route creates an account.
 - **Contract fixtures.** The `api` crate has JSON fixture files for each request, response and event, including error bodies and null optional fields. Tests in `api` check that each fixture deserializes and serializes back the same. The server tests and the app's `ApiClient` tests both load these fixtures. A fixture from an earlier release must still deserialize.
 - **Cloudflare smoke test.** One test runs the built Worker in `wrangler dev` with a local D1. It signs in, starts a Lunch, casts a Vote, fires the alarm and checks the `Result` event. It proves the production wiring, not the rules.
-- **Frontend.** The React frontend has no automated tests in v1. It holds no rules, so the `core` and `server` seams cover the behaviour.
+- **Frontend.** Vitest tests render each screen against a fake Tauri backend (`crates/app/ui/src/test/fake-tauri.ts`). The frontend holds no domain rules, so the `core` and `server` seams cover the rules.
 - **Manual QA.** Tray, autostart, OS notifications, reconnect, keychain session, UI and installer signing get a manual QA checklist on each OS before release.
 - **Prior art.** None. The repo has no code or tests yet. The first tests set the pattern.
 
@@ -152,7 +153,7 @@ Shared data lives in a Rust monolith on Cloudflare (ADR 0003). An admin creates 
 - Self sign-up and an in-app admin console. The admin uses the `admin` CLI (ADR 0002, ADR 0003).
 - Notifications while the app is not running (ADR 0001).
 - Placing delivery orders, payment and splitting the bill.
-- Maps, route calculation and automatic Walk time. Team members type in the Walk time.
+- Route calculation and automatic Walk time. Team members type in the Walk time; the map only shows locations.
 - More than one Lunch on the same day, and Lunches for a future day.
 - Leaving a Lunch after joining.
 - Ratings or reviews of Places.
@@ -167,3 +168,5 @@ Shared data lives in a Rust monolith on Cloudflare (ADR 0003). An admin creates 
 ## Comments
 
 - 2026-12-05: Backend changed from a third-party BaaS to a Rust monolith on Cloudflare in a Cargo workspace, with light FP and trait-based dependency injection (ADR 0003). Seam 2 changed from BaaS emulator rules to the server application layer with injected fakes. Added the `api` wire contract and fixtures.
+- 2026-12-07: Added the Place map (ticket 11). Maps moved out of Out of Scope; route calculation and automatic Walk time stay out of scope.
+- 2026-12-07: Ticket 11 changed from MapLibre + OpenFreeMap to the Google Maps JavaScript API. Google Cloud is a new outside vendor; it gets no Team member data. The `admin` CLI gets office-location commands.

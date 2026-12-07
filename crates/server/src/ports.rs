@@ -6,7 +6,7 @@ use luncher_core::Timestamp;
 use luncher_core::ballot::{Settings, Visit};
 use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
-use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
+use luncher_core::places::{Location, Place, PlaceId, Restriction, RestrictionId};
 
 /// Source of the current time.
 pub trait Clock {
@@ -97,6 +97,9 @@ pub trait PlaceStore {
 
     /// Stores `place`, replacing any Place with the same id.
     fn save_place(&self, place: &Place) -> impl Future<Output = Result<(), StoreError>>;
+
+    /// The office pin on the map, if an admin set it.
+    fn office_location(&self) -> impl Future<Output = Result<Option<Location>, StoreError>>;
 
     /// Every open Nomination, in no particular order.
     fn list_open_nominations(&self) -> impl Future<Output = Result<Vec<Nomination>, StoreError>>;

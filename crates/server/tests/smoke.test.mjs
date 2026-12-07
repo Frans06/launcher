@@ -78,6 +78,7 @@ before(async () => {
     [
       "dev", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", persistDir,
       "--var", `SESSION_SECRET:${sessionSecret}`,
+      "--var", "GOOGLE_MAPS_API_KEY:smoke-maps-key", "--var", "GOOGLE_MAPS_MAP_ID:smoke-map-id",
     ],
     { cwd: serverDir, env, stdio: ["ignore", "inherit", "inherit"], detached: true },
   );
@@ -214,6 +215,19 @@ test("Restrictions and Places, with their locations, persist in D1", { timeout: 
   const edited = await call("PUT", `/v1/places/${place.id}`, edit);
   assert.equal(edited.status, 200);
   assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...edit }]);
+});
+
+test("map-config gives a member the Worker's Google Maps key and map ID", { timeout: 600_000 }, async () => {
+  const session = await adaSession();
+
+  const refused = await fetch(`${baseUrl}/v1/map-config`);
+  assert.equal(refused.status, 401);
+  const response = await fetch(`${baseUrl}/v1/map-config`, { headers: { authorization: `Bearer ${session.token}` } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    google: { api_key: "smoke-maps-key", map_id: "smoke-map-id" },
+    office: null,
+  });
 });
 
 test("Nominations persist in D1 and only open ones are listed", { timeout: 600_000 }, async () => {

@@ -10,8 +10,8 @@ use luncher_core::Timestamp;
 use luncher_core::ballot::{Settings, Visit};
 use luncher_core::lunch::{Lunch, LunchDate};
 use luncher_core::nominations::{Nomination, NominationId};
-use luncher_core::places::{Place, PlaceId, Restriction, RestrictionId};
-use luncher_server::application::{Application, Method, Ports, Request, Response};
+use luncher_core::places::{Location, Place, PlaceId, Restriction, RestrictionId};
+use luncher_server::application::{Application, MapConfig, Method, Ports, Request, Response};
 use luncher_server::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
     SignInLimiter, StoreError,
@@ -99,6 +99,7 @@ pub struct FakePlaces {
     pub member_restrictions: Rc<RefCell<Vec<(String, Vec<RestrictionId>)>>>,
     pub places: Rc<RefCell<Vec<Place>>>,
     pub nominations: Rc<RefCell<Vec<Nomination>>>,
+    pub office: Rc<Cell<Option<Location>>>,
     pub failing: Rc<Cell<bool>>,
 }
 
@@ -113,6 +114,11 @@ impl FakePlaces {
 }
 
 impl PlaceStore for FakePlaces {
+    async fn office_location(&self) -> Result<Option<Location>, StoreError> {
+        self.check()?;
+        Ok(self.office.get())
+    }
+
     async fn list_open_nominations(&self) -> Result<Vec<Nomination>, StoreError> {
         self.check()?;
         Ok(self
@@ -354,6 +360,21 @@ impl World {
     }
 
     pub fn with_key(millis: i64, session_key: Vec<u8>) -> Self {
+        Self::build(millis, session_key, MapConfig::default())
+    }
+
+    /// Ada with an account, and the server holding `map`.
+    pub fn with_ada_and_map(map: MapConfig) -> Self {
+        let world = Self::build(
+            NOW_MS,
+            b"a test session key, 32 bytes or more".to_vec(),
+            map,
+        );
+        world.accounts.accounts.borrow_mut().push(ada());
+        world
+    }
+
+    fn build(millis: i64, session_key: Vec<u8>, map: MapConfig) -> Self {
         let now = Rc::new(Cell::new(millis));
         let accounts = FakeAccounts::default();
         let passwords = PlainHasher::default();
@@ -374,6 +395,7 @@ impl World {
             passwords: passwords.clone(),
             sign_in_limiter: sign_in_limiter.clone(),
             session_key,
+            map,
         });
         Self {
             app,

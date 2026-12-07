@@ -1,9 +1,11 @@
 //! The server's request handler, independent of the Workers runtime.
 
 use luncher_api::{
-    ErrorBody, ErrorCode, HealthResponse, HealthStatus, Member, SignInRequest, SignInResponse,
+    ErrorBody, ErrorCode, GoogleMapsAccess, HealthResponse, HealthStatus, MapConfigResponse,
+    Member, SignInRequest, SignInResponse,
 };
 
+use crate::places_routes::location_to_wire;
 use crate::ports::{
     Account, AccountStore, Clock, IdGen, LunchStore, Notifier, PasswordHasher, PlaceStore,
     SignInLimiter, normalize_email,
@@ -72,6 +74,18 @@ pub struct Ports<C, I, A, P, S, L, N, R> {
     /// than [`MIN_SESSION_KEY_LEN`] bytes, empty included, makes sign-in and every protected
     /// route answer 500; `/health` still answers.
     pub session_key: Vec<u8>,
+    /// What `GET /v1/map-config` gives signed-in members to load the Google map.
+    pub map: MapConfig,
+}
+
+/// The Google Maps settings the server holds. An unset or empty field makes
+/// `GET /v1/map-config` answer "not configured".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MapConfig {
+    /// Maps JavaScript API key.
+    pub api_key: Option<String>,
+    /// Map ID that Advanced Markers need.
+    pub map_id: Option<String>,
 }
 
 /// Routes requests. Generic over its ports so tests can inject fakes.
@@ -95,7 +109,8 @@ where
     }
 
     /// Answers `request`. An unknown path, or a known path with a method it does not take,
-    /// answers 404 with no body; protected paths check the token first.
+    /// answers 404 with no body; protected paths check the token first. No route changes
+    /// the office location.
     pub async fn handle(&self, request: &Request) -> Response {
         let Some(path) = request.path.strip_prefix('/') else {
             return not_found_empty();
@@ -123,6 +138,12 @@ where
                     Err(response) => return response,
                 };
                 self.places_route(request, &segments, &account).await
+            }
+            ["v1", "map-config"] if request.method == Method::Get => {
+                match self.authenticate(request).await {
+                    Ok(_) => self.map_config().await,
+                    Err(response) => response,
+                }
             }
             ["v1", "lunches", date] if request.method == Method::Get => {
                 match self.authenticate(request).await {
@@ -217,6 +238,26 @@ where
             return Err(unauthorized());
         }
         Ok(account)
+    }
+
+    /// The Google Maps key and map ID, or `google: null` when either is unset or empty, and
+    /// the office location from the store.
+    async fn map_config(&self) -> Response {
+        let office = match self.ports.places.office_location().await {
+            Ok(office) => office,
+            Err(_) => return internal_error(),
+        };
+        let set = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        let google = set(&self.ports.map.api_key)
+            .zip(set(&self.ports.map.map_id))
+            .map(|(api_key, map_id)| GoogleMapsAccess { api_key, map_id });
+        json(
+            200,
+            &MapConfigResponse {
+                google,
+                office: office.map(location_to_wire),
+            },
+        )
     }
 
     fn session_key(&self) -> Option<&[u8]> {

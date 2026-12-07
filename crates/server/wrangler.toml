@@ -33,3 +33,9 @@ simple = { limit = 5, period = 60 }
 name = "SIGN_IN_IP_LIMIT"
 namespace_id = "1002"
 simple = { limit = 20, period = 60 }
+
+# Google Maps for the app's map. Set the map ID (Google Cloud > Map Management) here, and the
+# key with `npx wrangler secret put GOOGLE_MAPS_API_KEY`. Without both, `GET /v1/map-config`
+# answers "not configured" and the app shows "map not available".
+[vars]
+GOOGLE_MAPS_MAP_ID = ""

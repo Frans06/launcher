@@ -18,7 +18,8 @@ use worker::{
 };
 
 use crate::application::{
-    Application, MIN_SESSION_KEY_LEN, Method, Ports, Request, Response, is_valid_session_key,
+    Application, MIN_SESSION_KEY_LEN, MapConfig, Method, Ports, Request, Response,
+    is_valid_session_key,
 };
 use crate::password::Argon2Hasher;
 use crate::places_routes::{service_from_wire, service_to_wire};
@@ -236,7 +237,26 @@ fn location_values(location: Option<Location>) -> [JsValue; 2] {
     }
 }
 
+#[derive(Deserialize)]
+struct OfficeRow {
+    office_latitude: Option<f64>,
+    office_longitude: Option<f64>,
+}
+
 impl PlaceStore for D1Places {
+    async fn office_location(&self) -> Result<Option<Location>, StoreError> {
+        let row: Option<OfficeRow> = self
+            .0
+            .prepare("SELECT office_latitude, office_longitude FROM settings WHERE id = 1")
+            .first(None)
+            .await
+            .map_err(store_error)?;
+        match row {
+            Some(row) => stored_location(row.office_latitude, row.office_longitude, "office"),
+            None => Ok(None),
+        }
+    }
+
     async fn list_open_nominations(&self) -> Result<Vec<Nomination>, StoreError> {
         let rows: Vec<NominationRow> = self
             .0
@@ -853,6 +873,13 @@ fn application<N: Notifier>(env: &Env, notifier: N) -> worker::Result<WorkerAppl
         notifier,
         sign_in_limiter: WorkerSignInLimiter(env.clone()),
         session_key: session_key(env),
+        map: MapConfig {
+            api_key: env
+                .secret("GOOGLE_MAPS_API_KEY")
+                .ok()
+                .map(|key| key.to_string()),
+            map_id: env.var("GOOGLE_MAPS_MAP_ID").ok().map(|id| id.to_string()),
+        },
     }))
 }
 

@@ -1,6 +1,7 @@
 # 12: Place search (Google Places autocomplete)
 
 Status: ready-for-agent
+Closed: 2026-12-07
 Category: enhancement
 Blocked by: 11
 
@@ -95,3 +96,5 @@ When the map is not available (no key, no network, Google refused the key), the 
 ## Comments
 
 - 2026-12-07: The user chose the POC workflow for this ticket, as for tickets 03–11: commits go straight to main, TDD, full gate per commit, one QA pass, no 3-axis code review.
+- 2026-12-07: QA on cca0263 found F15: when answers came out of order, a pick of a suggestion on screen said "Search not available." Fixed in 17df82a, with two QA concerns: a failed search, a pick or a clear now empties the list. Follow-up QA on 17df82a: no fails. Open concerns, left as they are: backspace below 3 characters keeps the old list until the next answer; a Name of only spaces counts as filled; `business` comes from `pick`, not from each suggestion (same behaviour).
+- 2026-12-07: Done in 3c12028 (migration 0009, default office), cca0263 (Place search in the app, README, manual checklist) and 17df82a (F15); CI green. Not verified, because each needs a real key with Maps JavaScript API and Places API (New): real suggestions and their order near the office, an address lookup, the pin on the right building, and a webview console without CSP errors. Manual checklist step 7 covers them. In the user's first try, Google answered 403 to the search: a Google Cloud setting on the key, not yet resolved.

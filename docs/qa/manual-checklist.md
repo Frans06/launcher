@@ -58,7 +58,7 @@ Run this on each OS (macOS, Windows, Linux) with the installers from a `Release`
 
 ## 7. Map
 
-Needs a test server with `GOOGLE_MAPS_API_KEY` and `GOOGLE_MAPS_MAP_ID` set, and an office set with `luncher-admin set-office`.
+Needs a test server with `GOOGLE_MAPS_API_KEY` and `GOOGLE_MAPS_MAP_ID` set, and an office (the default office at 19 Charlotte St, or one set with `luncher-admin set-office`).
 
 - Places tab: the Google map loads in the release build, with the Google logo and attribution. The office has a blue pin; each Place with a location has a red pin.
 - Click a Place pin: its name, Walk time and Services show.

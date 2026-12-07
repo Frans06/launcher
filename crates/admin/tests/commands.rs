@@ -16,11 +16,20 @@ fn assert_changed_at_db_now(row: &Row) {
     assert_eq!(row["password_changed_at"], json!(DB_NOW_MS));
 }
 
+fn migrations_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../server/migrations")
+}
+
 /// Stands in for `wrangler d1 execute`: an in-memory SQLite with the server's migrations.
 struct Sqlite(Connection);
 
 impl Sqlite {
     fn migrated() -> Self {
+        Self::migrated_before("~")
+    }
+
+    /// The server's migrations whose file names sort before `first_skipped`.
+    fn migrated_before(first_skipped: &str) -> Self {
         let connection = Connection::open_in_memory().unwrap();
         // `julianday('now')` reports DB_NOW_MS, so stamps from the database clock are exact.
         let julian_now = DB_NOW_MS as f64 / 86_400_000.0 + 2_440_587.5;
@@ -34,18 +43,24 @@ impl Sqlite {
                 Ok(julian_now)
             })
             .unwrap();
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../server/migrations");
-        let mut migrations: Vec<_> = std::fs::read_dir(dir)
+        let db = Self(connection);
+        let mut names: Vec<_> = std::fs::read_dir(migrations_dir())
             .unwrap()
-            .map(|entry| entry.unwrap().path())
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.as_str() < first_skipped)
             .collect();
-        migrations.sort();
-        for migration in migrations {
-            connection
-                .execute_batch(&std::fs::read_to_string(migration).unwrap())
-                .unwrap();
+        names.sort();
+        for name in names {
+            db.apply(&name);
         }
-        Self(connection)
+        db
+    }
+
+    /// Runs the server migration file `name`.
+    fn apply(&self, name: &str) {
+        self.0
+            .execute_batch(&std::fs::read_to_string(migrations_dir().join(name)).unwrap())
+            .unwrap();
     }
 
     fn members(&self) -> Vec<Row> {
@@ -350,6 +365,27 @@ fn office(db: &Sqlite) -> (Value, Value) {
         rows[0]["office_latitude"].clone(),
         rows[0]["office_longitude"].clone(),
     )
+}
+
+#[test]
+fn a_fresh_database_has_the_default_office() {
+    let db = Sqlite::migrated();
+
+    assert_eq!(office(&db), (json!(43.6465784), json!(-79.3938846)));
+}
+
+#[test]
+fn the_default_office_migration_keeps_an_office_already_set() {
+    let db = Sqlite::migrated_before("0009");
+    let set = Command::SetOffice {
+        lat: 43.6448,
+        lng: -79.3965,
+    };
+    run(&db, &CountingEntropy::default(), set).unwrap();
+
+    db.apply("0009_default_office.sql");
+
+    assert_eq!(office(&db), (json!(43.6448), json!(-79.3965)));
 }
 
 #[test]

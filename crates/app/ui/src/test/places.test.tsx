@@ -659,3 +659,55 @@ test("a failure of an older search does not hide the latest answer", async () =>
   expect(await results()).toHaveTextContent("Banh Mi Boys")
   expect(screen.queryByText("Search not available.")).not.toBeInTheDocument()
 })
+
+const pending = () => new Promise<never>(() => {})
+
+test("after a pick, new text shows no list until its own answer", async () => {
+  searchStandIn.answer = async (text) =>
+    text === "sushi" ? pending() : [BANH_MI, ADDRESS]
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await user.click(
+    within(await results()).getByRole("button", { name: /Banh Mi Boys/ })
+  )
+
+  await user.type(search(), "sushi")
+
+  await waitFor(() => expect(searchStandIn.calls).toHaveLength(2))
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+})
+
+test("after a clear, new text shows no list until its own answer", async () => {
+  searchStandIn.answer = async (text) =>
+    text === "sushi" ? pending() : [BANH_MI, ADDRESS]
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh mi")
+  await results()
+  await user.click(screen.getByRole("button", { name: "Clear search" }))
+
+  await user.type(search(), "sushi")
+
+  await waitFor(() => expect(searchStandIn.calls).toHaveLength(2))
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+})
+
+test("a failed search removes the earlier list", async () => {
+  searchStandIn.answer = async (text) => {
+    if (text === "banh mi") throw new Error("the search failed")
+    return [BANH_MI]
+  }
+  const user = await openNewPlaceForm()
+  await user.type(search(), "banh")
+  await results()
+
+  await user.type(search(), " mi")
+
+  expect(await screen.findByText("Search not available.")).toBeInTheDocument()
+  expect(
+    screen.queryByRole("list", { name: "Search results" })
+  ).not.toBeInTheDocument()
+})

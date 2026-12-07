@@ -26,8 +26,8 @@ type Props = {
 /**
  * A box that searches Google Places by name or address as the member types, and lists at
  * most five suggestions. The list shows the answer to the latest text asked; it stays while
- * the member types on, until the next answer. Clearing the box, or Escape, closes the list
- * and changes nothing else.
+ * the member types on, until the next answer. A failed search, a pick, clearing the box, or
+ * Escape empties the list; clearing and Escape change nothing else.
  */
 export function PlaceSearchBox({ search, near, onFound }: Props) {
   const [text, setText] = useState("")
@@ -48,7 +48,10 @@ export function PlaceSearchBox({ search, near, onFound }: Props) {
           }
         },
         () => {
-          if (latest.current === request) setFailed(true)
+          if (latest.current === request) {
+            setAnswer([])
+            setFailed(true)
+          }
         }
       )
     }, PAUSE_MS)
@@ -57,12 +60,14 @@ export function PlaceSearchBox({ search, near, onFound }: Props) {
 
   const clear = () => {
     setText("")
+    setAnswer([])
     setFailed(false)
     search.end()
   }
 
   const pick = (suggestion: PlaceSuggestion) => {
     setText("")
+    setAnswer([])
     search.pick(suggestion).then(onFound, () => setFailed(true))
   }
 

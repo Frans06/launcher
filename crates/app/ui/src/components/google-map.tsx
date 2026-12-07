@@ -43,8 +43,9 @@ const WORLD = { center: { lat: 20, lng: 0 }, zoom: 2 }
 const BIAS_RADIUS_METRES = 2000
 
 /**
- * A PlaceSearch over the Places library. It keeps the session token and the predictions of
- * the latest suggestions, so `pick` can look up the Place a suggestion names.
+ * A PlaceSearch over the Places library. It keeps the session token and every prediction of
+ * the session, so `pick` can look up the Place of any suggestion the session listed. A pick
+ * or `end` starts a new session.
  */
 function googlePlaceSearch(places: google.maps.PlacesLibrary): PlaceSearch {
   let token: google.maps.places.AutocompleteSessionToken | null = null
@@ -60,7 +61,6 @@ function googlePlaceSearch(places: google.maps.PlacesLibrary): PlaceSearch {
             locationBias: { center: near, radius: BIAS_RADIUS_METRES },
           }),
         })
-      predictions = {}
       return suggestions.flatMap(({ placePrediction }): PlaceSuggestion[] => {
         if (!placePrediction) return []
         predictions[placePrediction.placeId] = placePrediction
@@ -76,6 +76,7 @@ function googlePlaceSearch(places: google.maps.PlacesLibrary): PlaceSearch {
     async pick(suggestion) {
       const prediction = predictions[suggestion.id]
       token = null
+      predictions = {}
       if (!prediction) throw new Error("no such suggestion")
       const place = prediction.toPlace()
       await place.fetchFields({ fields: ["displayName", "location"] })
@@ -88,6 +89,7 @@ function googlePlaceSearch(places: google.maps.PlacesLibrary): PlaceSearch {
     },
     end() {
       token = null
+      predictions = {}
     },
   }
 }

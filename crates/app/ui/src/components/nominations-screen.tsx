@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -8,16 +8,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { usePlaces } from "@/components/places-screen"
 import type { Member } from "@/hooks/use-session"
-import {
-  byName,
-  command,
-  errorMessage,
-  type Nomination,
-  type Place,
-} from "@/lib/api"
+import { byName, type Nomination, type Place } from "@/lib/api"
+import { command, errorMessage, keys } from "@/lib/query"
 
-type Props = { member: Member; onSignedOut: () => void }
+type Props = { member: Member }
 
 function byPlaceThenNominator(a: Nomination, b: Nomination): number {
   return (
@@ -27,82 +23,47 @@ function byPlaceThenNominator(a: Nomination, b: Nomination): number {
 }
 
 /** Open Nominations, and the Places the member can still nominate. */
-export function NominationsScreen({ member, onSignedOut }: Props) {
-  const [nominations, setNominations] = useState<Nomination[] | null>(null)
-  const [places, setPlaces] = useState<Place[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-
-  const load = useCallback(
-    () =>
-      Promise.all([
-        command<Nomination[]>("list_nominations", {}, onSignedOut),
-        command<Place[]>("list_places", {}, onSignedOut),
-      ]),
-    [onSignedOut]
-  )
-
-  useEffect(() => {
-    let active = true
-    load()
-      .then(([open, listed]) => {
-        if (!active) return
-        setNominations(open)
-        setPlaces(listed)
-      })
-      .catch((failure) => {
-        if (active) setError(errorMessage(failure))
-      })
-    return () => {
-      active = false
-    }
-  }, [load])
-
-  async function run(action: () => Promise<void>) {
-    setPending(true)
-    setError(null)
-    try {
-      await action()
-    } catch (failure) {
-      setError(errorMessage(failure))
-      // The refusal may come from a change made elsewhere: show the current lists.
-      load()
-        .then(([open, listed]) => {
-          setNominations(open)
-          setPlaces(listed)
-        })
-        .catch(() => {})
-    } finally {
-      setPending(false)
-    }
+export function NominationsScreen({ member }: Props) {
+  const client = useQueryClient()
+  const nominations = useQuery({
+    queryKey: keys.nominations,
+    queryFn: () => command<Nomination[]>("list_nominations"),
+  })
+  const placeList = usePlaces()
+  const places = placeList.data ?? []
+  // A refusal may come from a change made elsewhere: show the current lists.
+  const reload = () => {
+    client.invalidateQueries({ queryKey: keys.nominations })
+    client.invalidateQueries({ queryKey: keys.places })
   }
-
-  const nominate = (place: Place) =>
-    run(async () => {
-      const added = await command<Nomination>(
-        "nominate",
-        { placeId: place.id },
-        onSignedOut
-      )
-      setNominations((current) =>
+  const nominate = useMutation({
+    mutationFn: (place: Place) =>
+      command<Nomination>("nominate", { placeId: place.id }),
+    onSuccess: (added) =>
+      client.setQueryData<Nomination[]>(keys.nominations, (current) =>
         [...(current ?? []), added].sort(byPlaceThenNominator)
-      )
-    })
-
-  const withdraw = (nomination: Nomination) =>
-    run(async () => {
-      await command<null>(
-        "withdraw_nomination",
-        { nominationId: nomination.id },
-        onSignedOut
-      )
-      setNominations((current) =>
-        (current ?? []).filter((other) => other.id !== nomination.id)
-      )
-    })
+      ),
+    onError: reload,
+  })
+  const withdraw = useMutation({
+    mutationFn: async (nomination: Nomination) => {
+      await command<null>("withdraw_nomination", {
+        nominationId: nomination.id,
+      })
+      return nomination
+    },
+    onSuccess: (withdrawn) =>
+      client.setQueryData<Nomination[]>(keys.nominations, (current) =>
+        (current ?? []).filter((other) => other.id !== withdrawn.id)
+      ),
+    onError: reload,
+  })
+  const pending = nominate.isPending || withdraw.isPending
+  const failure =
+    nominate.error ?? withdraw.error ?? nominations.error ?? placeList.error
 
   const mine = new Set(
-    (nominations ?? [])
+    (nominations.data ?? [])
       .filter((nomination) => nomination.nominator_id === member.id)
       .map((nomination) => nomination.place_id)
   )
@@ -122,16 +83,16 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {nominations === null && !error && (
+          {nominations.isPending && !failure && (
             <p className="text-sm text-muted-foreground">Loading…</p>
           )}
-          {nominations?.length === 0 && (
+          {nominations.data?.length === 0 && (
             <p className="text-sm text-muted-foreground">
               No open Nominations.
             </p>
           )}
           <ul className="flex flex-col divide-y">
-            {nominations?.map((nomination) => (
+            {nominations.data?.map((nomination) => (
               <li
                 key={nomination.id}
                 className="flex items-center justify-between gap-2 py-2"
@@ -152,7 +113,10 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
                     variant="outline"
                     size="sm"
                     disabled={pending}
-                    onClick={() => withdraw(nomination)}
+                    onClick={() => {
+                      nominate.reset()
+                      withdraw.mutate(nomination)
+                    }}
                   >
                     Withdraw
                   </Button>
@@ -160,9 +124,9 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
               </li>
             ))}
           </ul>
-          {error && (
+          {failure && (
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {errorMessage(failure)}
             </p>
           )}
         </CardContent>
@@ -189,7 +153,10 @@ export function NominationsScreen({ member, onSignedOut }: Props) {
                 <Button
                   size="sm"
                   disabled={pending}
-                  onClick={() => nominate(place)}
+                  onClick={() => {
+                    withdraw.reset()
+                    nominate.mutate(place)
+                  }}
                 >
                   Nominate
                 </Button>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useForm } from "@tanstack/react-form"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -11,71 +11,84 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useSignIn } from "@/hooks/use-session"
+import { signInSchema } from "@/lib/schemas"
 
-type Props = {
-  /** Resolves to an error message, or `null` once signed in. */
-  onSignIn: (email: string, password: string) => Promise<string | null>
-}
-
-export function SignInForm({ onSignIn }: Props) {
-  const [email, setEmail] = useState("")
-  const [password, setPassword] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setPending(true)
-    setError(null)
-    const failure = await onSignIn(email, password)
-    setPending(false)
-    if (failure !== null) {
-      setError(failure)
-      setPassword("")
-    }
-  }
+export function SignInForm() {
+  const signIn = useSignIn()
+  const form = useForm({
+    defaultValues: { email: "", password: "" },
+    validators: { onSubmit: signInSchema },
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await signIn.mutateAsync(value)
+      } catch {
+        formApi.setFieldValue("password", "")
+      }
+    },
+  })
 
   return (
     <Card className="w-full">
-      <form onSubmit={submit} className="flex flex-col gap-4">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          form.handleSubmit()
+        }}
+        className="flex flex-col gap-4"
+      >
         <CardHeader>
           <CardTitle>Sign in to Luncher</CardTitle>
           <CardDescription>Use the account your admin created.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="username"
-              required
-              autoFocus
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </div>
-          {error && (
+          <form.Field name="email">
+            {(field) => (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="email">Email</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  autoComplete="username"
+                  required
+                  autoFocus
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+              </div>
+            )}
+          </form.Field>
+          <form.Field name="password">
+            {(field) => (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="password">Password</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+              </div>
+            )}
+          </form.Field>
+          {signIn.error && (
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {signIn.error.message}
             </p>
           )}
         </CardContent>
         <CardFooter>
-          <Button type="submit" className="w-full" disabled={pending}>
-            {pending ? "Signing in…" : "Sign in"}
-          </Button>
+          <form.Subscribe selector={(state) => state.isSubmitting}>
+            {(submitting) => (
+              <Button type="submit" className="w-full" disabled={submitting}>
+                {submitting ? "Signing in…" : "Sign in"}
+              </Button>
+            )}
+          </form.Subscribe>
         </CardFooter>
       </form>
     </Card>

@@ -1,5 +1,3 @@
-import { useState } from "react"
-
 import { LunchScreen } from "@/components/lunch-screen"
 import { NominationsScreen } from "@/components/nominations-screen"
 import { PlacesScreen } from "@/components/places-screen"
@@ -17,7 +15,7 @@ import {
 } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useServerStatus, type ServerStatus } from "@/hooks/use-server-status"
-import { useSession, type Member } from "@/hooks/use-session"
+import { useSessionState, useSignOut, type Member } from "@/hooks/use-session"
 
 function StatusBadge({ status }: { status: ServerStatus | null }) {
   if (status === null) return <Badge variant="outline">Checking…</Badge>
@@ -57,14 +55,8 @@ function ServerCard() {
   )
 }
 
-function MemberBar({
-  member,
-  onSignOut,
-}: {
-  member: Member
-  onSignOut: () => Promise<string | null>
-}) {
-  const [error, setError] = useState<string | null>(null)
+function MemberBar({ member }: { member: Member }) {
+  const signOut = useSignOut()
 
   return (
     <div className="flex w-full flex-col gap-1">
@@ -72,17 +64,13 @@ function MemberBar({
         <span className="truncate text-sm">
           Signed in as <span className="font-medium">{member.name}</span>
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={async () => setError(await onSignOut())}
-        >
+        <Button variant="outline" size="sm" onClick={() => signOut.mutate()}>
           Sign out
         </Button>
       </div>
-      {error && (
+      {signOut.error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {signOut.error.message}
         </p>
       )}
     </div>
@@ -90,14 +78,14 @@ function MemberBar({
 }
 
 export function App() {
-  const { state, signIn, signOut, signedOut } = useSession()
+  const state = useSessionState()
 
   return (
     <div className="flex min-h-svh flex-col items-start gap-3 p-4">
-      {state?.status === "signed_out" && <SignInForm onSignIn={signIn} />}
+      {state?.status === "signed_out" && <SignInForm />}
       {state?.status === "signed_in" && (
         <>
-          <MemberBar member={state.member} onSignOut={signOut} />
+          <MemberBar member={state.member} />
           <Tabs defaultValue="lunch" className="w-full">
             <TabsList>
               <TabsTrigger value="lunch">Lunch</TabsTrigger>
@@ -107,19 +95,16 @@ export function App() {
               <TabsTrigger value="server">Server</TabsTrigger>
             </TabsList>
             <TabsContent value="lunch">
-              <LunchScreen member={state.member} onSignedOut={signedOut} />
+              <LunchScreen member={state.member} />
             </TabsContent>
             <TabsContent value="places">
-              <PlacesScreen onSignedOut={signedOut} />
+              <PlacesScreen />
             </TabsContent>
             <TabsContent value="nominations">
-              <NominationsScreen
-                member={state.member}
-                onSignedOut={signedOut}
-              />
+              <NominationsScreen member={state.member} />
             </TabsContent>
             <TabsContent value="restrictions">
-              <RestrictionsScreen onSignedOut={signedOut} />
+              <RestrictionsScreen />
             </TabsContent>
             <TabsContent value="server">
               <ServerCard />

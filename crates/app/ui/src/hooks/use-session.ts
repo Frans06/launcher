@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { invoke } from "@tauri-apps/api/core"
+
+import { keys } from "@/lib/query"
 
 /** Mirrors `Member` from the `api` crate. */
 export type Member = {
@@ -12,58 +14,59 @@ export type Member = {
 export type SessionState =
   { status: "signed_out" } | { status: "signed_in"; member: Member }
 
-export type Session = {
-  /** `null` until the stored session has been checked. */
-  state: SessionState | null
-  /** Resolves to an error message for the sign-in screen, or `null` once signed in. */
-  signIn: (email: string, password: string) => Promise<string | null>
-  /** Resolves to an error message, or `null` once signed out. */
-  signOut: () => Promise<string | null>
-  /** Shows the sign-in screen after a command found the session gone. */
-  signedOut: () => void
-}
-
 function message(error: unknown): string {
   return typeof error === "string" ? error : String(error)
 }
 
-/** Restores the session from the keychain once, and signs in and out through Rust. */
-export function useSession(): Session {
-  const [state, setState] = useState<SessionState | null>(null)
+/**
+ * The session, restored from the keychain once. `null` until it has been checked; a
+ * failed check counts as signed out.
+ */
+export function useSessionState(): SessionState | null {
+  const { data } = useQuery({
+    queryKey: keys.session,
+    queryFn: async (): Promise<SessionState> => {
+      try {
+        return await invoke<SessionState>("session_state")
+      } catch {
+        return { status: "signed_out" }
+      }
+    },
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+  return data ?? null
+}
 
-  useEffect(() => {
-    let active = true
-    invoke<SessionState>("session_state")
-      .then((restored) => {
-        if (active) setState(restored)
-      })
-      .catch(() => {
-        if (active) setState({ status: "signed_out" })
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+/** Signs in through Rust. A failure rejects with the message for the sign-in screen. */
+export function useSignIn() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (credentials: { email: string; password: string }) => {
+      try {
+        return await invoke<SessionState>("sign_in", credentials)
+      } catch (error) {
+        throw new Error(message(error), { cause: error })
+      }
+    },
+    onSuccess: (state) => client.setQueryData(keys.session, state),
+  })
+}
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    try {
-      setState(await invoke<SessionState>("sign_in", { email, password }))
-      return null
-    } catch (error) {
-      return message(error)
-    }
-  }, [])
-
-  const signOut = useCallback(async () => {
-    try {
-      setState(await invoke<SessionState>("sign_out"))
-      return null
-    } catch (error) {
-      return message(error)
-    }
-  }, [])
-
-  const signedOut = useCallback(() => setState({ status: "signed_out" }), [])
-
-  return { state, signIn, signOut, signedOut }
+/** Signs out through Rust and drops every query of signed-in data. */
+export function useSignOut() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      try {
+        return await invoke<SessionState>("sign_out")
+      } catch (error) {
+        throw new Error(message(error), { cause: error })
+      }
+    },
+    onSuccess: (state) => {
+      client.setQueryData(keys.session, state)
+      client.removeQueries({ queryKey: keys.data })
+    },
+  })
 }

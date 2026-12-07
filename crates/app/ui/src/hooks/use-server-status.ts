@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
+
+import { keys } from "@/lib/query"
 
 /** Mirrors `ServerStatus` returned by the Rust `server_status` command. */
 export type ServerStatus = {
@@ -14,41 +17,31 @@ const POLL_MS = 5000
 
 /**
  * Polls the `server_status` command while the window is visible, and refreshes when the
- * window gains focus. A hidden tray window sends no requests. An answer older than the
- * newest one already shown is dropped. `null` until the first answer.
+ * window gains focus. A hidden tray window sends no requests and keeps the last answer.
+ * `null` until the first answer.
  */
 export function useServerStatus(): ServerStatus | null {
-  const [status, setStatus] = useState<ServerStatus | null>(null)
+  const client = useQueryClient()
+  const { data } = useQuery({
+    queryKey: keys.serverStatus,
+    queryFn: async () => {
+      const shown = client.getQueryData<ServerStatus>(keys.serverStatus)
+      if (shown && !(await getCurrentWindow().isVisible())) return shown
+      return invoke<ServerStatus>("server_status")
+    },
+    refetchInterval: POLL_MS,
+  })
 
   useEffect(() => {
-    let active = true
-    let lastSent = 0
-    let lastApplied = 0
-    const appWindow = getCurrentWindow()
-
-    const refresh = async () => {
-      const sequence = ++lastSent
-      const next = await invoke<ServerStatus>("server_status")
-      if (!active || sequence < lastApplied) return
-      lastApplied = sequence
-      setStatus(next)
-    }
-    const refreshIfVisible = async () => {
-      if (await appWindow.isVisible()) await refresh()
-    }
-
-    refreshIfVisible()
-    const timer = setInterval(refreshIfVisible, POLL_MS)
-    const unlistenFocus = appWindow.onFocusChanged(({ payload: focused }) => {
-      if (focused) refresh()
-    })
-
+    const unlisten = getCurrentWindow().onFocusChanged(
+      ({ payload: focused }) => {
+        if (focused) client.invalidateQueries({ queryKey: keys.serverStatus })
+      }
+    )
     return () => {
-      active = false
-      clearInterval(timer)
-      unlistenFocus.then((unlisten) => unlisten())
+      unlisten.then((stop) => stop())
     }
-  }, [])
+  }, [client])
 
-  return status
+  return data ?? null
 }

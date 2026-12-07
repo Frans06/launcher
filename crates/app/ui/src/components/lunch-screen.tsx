@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react"
-import { listen } from "@tauri-apps/api/event"
+import { useForm, useStore } from "@tanstack/react-form"
 
 import { BallotSection } from "@/components/ballot-section"
+import { FieldError } from "@/components/field-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,22 +15,24 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  useLunchCommand,
+  useLunchPending,
+  useTodayLunch,
+} from "@/hooks/use-lunch"
 import type { Member } from "@/hooks/use-session"
 import {
   clock,
-  command,
-  errorMessage,
   FORMATS,
   timeInputValue,
   todayAt,
   type Format,
   type Lunch,
-  type LunchCommand,
-  type LunchEvent,
-  type TodayLunch,
 } from "@/lib/api"
+import { errorMessage } from "@/lib/query"
+import { startLunchSchema, timeLimitSchema } from "@/lib/schemas"
 
-type Props = { member: Member; onSignedOut: () => void }
+type Props = { member: Member }
 
 function formatLabel(format: Format): string {
   return FORMATS.find(({ value }) => value === format)?.label ?? format
@@ -72,38 +74,52 @@ function StartForm({
   pending: boolean
   onStart: (format: Format, departure_time_ms: number) => void
 }) {
-  const [format, setFormat] = useState<Format>("eat_out")
-  const [time, setTime] = useState("12:30")
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    onStart(format, todayAt(time))
-  }
+  const form = useForm({
+    defaultValues: { format: "eat_out" as Format, time: "12:30" },
+    validators: { onSubmit: startLunchSchema },
+    onSubmit: ({ value }) => onStart(value.format, todayAt(value.time)),
+  })
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4">
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        void form.handleSubmit()
+      }}
+      className="flex flex-col gap-4"
+    >
       <CardContent className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
           Nobody started today&apos;s Lunch yet.
         </p>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">Format</span>
-          <FormatChoice
-            value={format}
-            disabled={pending}
-            onChange={setFormat}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="departure">Departure time</Label>
-          <Input
-            id="departure"
-            type="time"
-            required
-            value={time}
-            onChange={(event) => setTime(event.target.value)}
-          />
-        </div>
+        <form.Field name="format">
+          {(field) => (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium">Format</span>
+              <FormatChoice
+                value={field.state.value}
+                disabled={pending}
+                onChange={field.handleChange}
+              />
+            </div>
+          )}
+        </form.Field>
+        <form.Field name="time">
+          {(field) => (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="departure">Departure time</Label>
+              <Input
+                id="departure"
+                type="time"
+                required
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event) => field.handleChange(event.target.value)}
+              />
+              <FieldError errors={field.state.meta.errors} />
+            </div>
+          )}
+        </form.Field>
       </CardContent>
       <CardFooter>
         <Button type="submit" disabled={pending}>
@@ -125,27 +141,38 @@ function TimeLimitForm({
   pending: boolean
   onSet: (time_limit_ms: number | null) => void
 }) {
-  const [time, setTime] = useState(
-    current === null ? "" : timeInputValue(current)
-  )
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    onSet(time === "" ? null : todayAt(time))
-  }
+  const form = useForm({
+    defaultValues: { time: current === null ? "" : timeInputValue(current) },
+    validators: { onSubmit: timeLimitSchema },
+    onSubmit: ({ value }) =>
+      onSet(value.time === "" ? null : todayAt(value.time)),
+  })
+  const time = useStore(form.store, (state) => state.values.time)
 
   return (
-    <form onSubmit={submit} className="flex items-end gap-2">
-      <div className="flex flex-1 flex-col gap-1.5">
-        <Label htmlFor="time-limit">My Time limit (back by)</Label>
-        <Input
-          id="time-limit"
-          type="time"
-          min={timeInputValue(lunch.departure_time_ms)}
-          value={time}
-          onChange={(event) => setTime(event.target.value)}
-        />
-      </div>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        void form.handleSubmit()
+      }}
+      className="flex items-end gap-2"
+    >
+      <form.Field name="time">
+        {(field) => (
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Label htmlFor="time-limit">My Time limit (back by)</Label>
+            <Input
+              id="time-limit"
+              type="time"
+              min={timeInputValue(lunch.departure_time_ms)}
+              value={field.state.value}
+              onBlur={field.handleBlur}
+              onChange={(event) => field.handleChange(event.target.value)}
+            />
+            <FieldError errors={field.state.meta.errors} />
+          </div>
+        )}
+      </form.Field>
       <Button type="submit" variant="outline" disabled={pending}>
         {time === "" ? "Clear" : "Save"}
       </Button>
@@ -154,79 +181,15 @@ function TimeLimitForm({
 }
 
 /** Today's Lunch: start it, join it, set a Time limit and see who is coming. */
-export function LunchScreen({ member, onSignedOut }: Props) {
-  const [today, setToday] = useState<TodayLunch | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+export function LunchScreen({ member }: Props) {
+  const today = useTodayLunch()
+  const lunchCommand = useLunchCommand()
+  const pending = useLunchPending()
+  const send = lunchCommand.mutate
+  const failure = lunchCommand.error ?? today.error
+  const error = failure ? errorMessage(failure) : null
 
-  const load = useCallback(
-    () => command<TodayLunch>("today_lunch", {}, onSignedOut),
-    [onSignedOut]
-  )
-
-  useEffect(() => {
-    let active = true
-    load()
-      .then((loaded) => {
-        if (active) setToday(loaded)
-      })
-      .catch((failure) => {
-        if (active) setError(errorMessage(failure))
-      })
-    // Counts Lunch events, so a reload that started before the latest event drops its
-    // older answer.
-    let events = 0
-    const unlisten = listen<LunchEvent>("lunch-event", ({ payload }) => {
-      events += 1
-      if (payload.type === "unknown") return
-      setToday((current) =>
-        current && current.date === payload.lunch.date
-          ? { ...current, lunch: payload.lunch }
-          : current
-      )
-    })
-    // A new events connection may follow a sleep or a network drop: reload what changed.
-    const unlistenReconnected = listen("lunch-reconnected", () => {
-      const eventsBefore = events
-      load()
-        .then((loaded) => {
-          if (!active || events !== eventsBefore) return
-          setToday(loaded)
-          setError(null)
-        })
-        .catch((failure) => {
-          if (active) setError(errorMessage(failure))
-        })
-    })
-    return () => {
-      active = false
-      unlisten.then((stop) => stop())
-      unlistenReconnected.then((stop) => stop())
-    }
-  }, [load])
-
-  async function send(lunchCommand: LunchCommand) {
-    setPending(true)
-    setError(null)
-    try {
-      setToday(
-        await command<TodayLunch>(
-          "lunch_command",
-          { command: lunchCommand },
-          onSignedOut
-        )
-      )
-    } catch (failure) {
-      setError(errorMessage(failure))
-      load()
-        .then(setToday)
-        .catch(() => {})
-    } finally {
-      setPending(false)
-    }
-  }
-
-  const lunch = today?.lunch ?? null
+  const lunch = today.data?.lunch ?? null
   const me = lunch?.attendees.find(
     (attendee) => attendee.member_id === member.id
   )
@@ -239,7 +202,7 @@ export function LunchScreen({ member, onSignedOut }: Props) {
         <CardDescription>
           {lunch
             ? `${formatLabel(lunch.format)}, leaving at ${clock(lunch.departure_time_ms)}. Started by ${lunch.started_by_name}.`
-            : (today?.date ?? "…")}
+            : (today.data?.date ?? "…")}
         </CardDescription>
         {lunch && (
           <CardAction>
@@ -249,12 +212,12 @@ export function LunchScreen({ member, onSignedOut }: Props) {
           </CardAction>
         )}
       </CardHeader>
-      {today === null && !error && (
+      {today.isPending && !error && (
         <CardContent className="text-sm text-muted-foreground">
           Loading…
         </CardContent>
       )}
-      {today && !lunch && (
+      {today.data && !lunch && (
         <StartForm
           pending={pending}
           onStart={(format, departure_time_ms) =>
@@ -320,17 +283,7 @@ export function LunchScreen({ member, onSignedOut }: Props) {
               ))}
             </ul>
           </div>
-          {open && (
-            <BallotSection
-              lunch={lunch}
-              member={member}
-              pending={pending}
-              onVote={(approved_place_ids) =>
-                send({ type: "cast_vote", approved_place_ids })
-              }
-              onSignedOut={onSignedOut}
-            />
-          )}
+          {open && <BallotSection lunch={lunch} member={member} />}
           {open && !me && (
             <Button disabled={pending} onClick={() => send({ type: "join" })}>
               Join

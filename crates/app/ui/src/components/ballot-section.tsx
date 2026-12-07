@@ -1,29 +1,25 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef } from "react"
+import { useForm, useStore } from "@tanstack/react-form"
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useLunchCommand, useLunchPending } from "@/hooks/use-lunch"
 import type { Member } from "@/hooks/use-session"
-import {
-  command,
-  errorMessage,
-  SERVICES,
-  type Ballot,
-  type Lunch,
-} from "@/lib/api"
+import { SERVICES, type Ballot, type Lunch } from "@/lib/api"
+import { command, errorMessage, keys } from "@/lib/query"
+import { firstError, walkFilterSchema } from "@/lib/schemas"
 
+/** Restrictions and Nominations change without a Lunch event, so the ballot polls. */
 const REFRESH_MS = 30_000
 
-type Props = {
-  lunch: Lunch
-  member: Member
-  /** True while a command is on its way; the approve boxes are disabled. */
-  pending: boolean
-  /** Sends the member's whole Vote: every Place they approve. */
-  onVote: (approvedPlaceIds: string[]) => void
-  onSignedOut: () => void
-}
+type Props = { lunch: Lunch; member: Member }
 
 function serviceLabels(services: string[]): string {
   return services
@@ -44,50 +40,54 @@ function withApproval(ids: string[], id: string, approved: boolean): string[] {
  * Today's ballot in rank order with live approval counts, a box to approve each
  * Candidate, and a Walk time filter for this member only.
  */
-export function BallotSection({
-  lunch,
-  member,
-  pending,
-  onVote,
-  onSignedOut,
-}: Props) {
-  const [ballot, setBallot] = useState<Ballot | null>(null)
-  const [maxWalk, setMaxWalk] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  // The Vote last sent, until the next ballot load replaces it; the next tick builds on it.
-  const [sent, setSent] = useState<string[] | null>(null)
+export function BallotSection({ lunch, member }: Props) {
+  const client = useQueryClient()
+  const filter = useForm({
+    defaultValues: { maxWalk: "" },
+    validators: { onChange: walkFilterSchema },
+  })
+  const maxWalk = useStore(filter.store, (state) => state.values.maxWalk)
+  const filterError = useStore(filter.store, (state) =>
+    firstError(state.fieldMeta.maxWalk?.errors ?? [])
+  )
+  const max = filterError === null && maxWalk !== "" ? Number(maxWalk) : null
 
-  const max = /^\d+$/.test(maxWalk) ? Number(maxWalk) : null
+  const ballot = useQuery({
+    queryKey: keys.ballot(max),
+    queryFn: () => command<Ballot>("today_ballot", { maxWalkMinutes: max }),
+    placeholderData: keepPreviousData,
+    refetchInterval: REFRESH_MS,
+  })
+  const vote = useLunchCommand({
+    onMutate: async (lunchCommand) => {
+      if (lunchCommand.type !== "cast_vote") return
+      await client.cancelQueries({ queryKey: keys.ballots })
+      client.setQueryData<Ballot>(
+        keys.ballot(max),
+        (current) =>
+          current && {
+            ...current,
+            my_approved_place_ids: lunchCommand.approved_place_ids,
+          }
+      )
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.ballots }),
+  })
+  const pending = useLunchPending()
+
+  const shownLunch = useRef(lunch)
+  useEffect(() => {
+    if (shownLunch.current === lunch) return
+    shownLunch.current = lunch
+    void client.invalidateQueries({ queryKey: keys.ballots })
+  }, [client, lunch])
+
   const open = lunch.status === "open"
-  const mine = sent ?? ballot?.my_approved_place_ids ?? []
+  const mine = ballot.data?.my_approved_place_ids ?? []
   const attending = lunch.attendees.some(
     (attendee) => attendee.member_id === member.id
   )
-  const filterInvalid = maxWalk !== "" && max === null
-
-  useEffect(() => {
-    let active = true
-    const load = () =>
-      command<Ballot>("today_ballot", { maxWalkMinutes: max }, onSignedOut)
-        .then((loaded) => {
-          if (!active) return
-          setBallot(loaded)
-          setSent(null)
-          setError(null)
-        })
-        .catch((failure) => {
-          if (active) setError(errorMessage(failure))
-        })
-    load()
-    // Restrictions and Nominations change without a Lunch event: reload now and then.
-    const timer = window.setInterval(load, REFRESH_MS)
-    window.addEventListener("focus", load)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      window.removeEventListener("focus", load)
-    }
-  }, [lunch, max, onSignedOut])
+  const failure = vote.error ?? ballot.error
 
   return (
     <div className="flex flex-col gap-2">
@@ -97,31 +97,36 @@ export function BallotSection({
           <Label htmlFor="max-walk" className="text-sm text-muted-foreground">
             Max walk (min)
           </Label>
-          <Input
-            id="max-walk"
-            type="number"
-            min={0}
-            className="w-20"
-            placeholder="Any"
-            value={maxWalk}
-            step={1}
-            aria-invalid={filterInvalid}
-            onChange={(event) => setMaxWalk(event.target.value)}
-          />
+          <filter.Field name="maxWalk">
+            {(field) => (
+              <Input
+                id="max-walk"
+                type="number"
+                min={0}
+                className="w-20"
+                placeholder="Any"
+                value={field.state.value}
+                step={1}
+                aria-invalid={filterError !== null}
+                onBlur={field.handleBlur}
+                onChange={(event) => field.handleChange(event.target.value)}
+              />
+            )}
+          </filter.Field>
         </div>
       </div>
-      {open && (ballot?.candidates.length ?? 0) > 0 && (
+      {open && (ballot.data?.candidates.length ?? 0) > 0 && (
         <p className="text-sm text-muted-foreground">
           Tick every Place you are happy with.
           {!attending && " Voting makes you an Attendee."}
         </p>
       )}
-      {filterInvalid && (
+      {filterError && (
         <p className="text-sm text-muted-foreground">
-          Type a whole number of minutes. Showing every Candidate.
+          {filterError} Showing every Candidate.
         </p>
       )}
-      {ballot?.candidates.length === 0 && (
+      {ballot.data?.candidates.length === 0 && (
         <p className="text-sm text-muted-foreground">
           {max === null
             ? "No Candidates. Nominate a Place that serves every Attendee's Restrictions and fits the Format."
@@ -129,7 +134,7 @@ export function BallotSection({
         </p>
       )}
       <ul className="flex flex-col divide-y">
-        {ballot?.candidates.map((candidate) => {
+        {ballot.data?.candidates.map((candidate) => {
           const flaggedForMe = candidate.flagged_for.some(
             (attendee) => attendee.member_id === member.id
           )
@@ -149,8 +154,10 @@ export function BallotSection({
                         candidate.place.id,
                         checked === true
                       )
-                      setSent(next)
-                      onVote(next)
+                      vote.mutate({
+                        type: "cast_vote",
+                        approved_place_ids: next,
+                      })
                     }}
                   />
                   <Label htmlFor={boxId} className="truncate font-medium">
@@ -191,9 +198,9 @@ export function BallotSection({
           )
         })}
       </ul>
-      {error && (
+      {failure && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {errorMessage(failure)}
         </p>
       )}
     </div>

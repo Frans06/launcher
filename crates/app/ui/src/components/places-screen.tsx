@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState } from "react"
+import { useForm } from "@tanstack/react-form"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -11,13 +13,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { FieldError } from "@/components/field-error"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useRestrictions } from "@/components/restrictions-screen"
 import {
   byName,
-  command,
-  errorMessage,
   MAX_WALK_MINUTES,
   SERVICES,
   type Place,
@@ -25,8 +27,8 @@ import {
   type Restriction,
   type Service,
 } from "@/lib/api"
-
-type Props = { onSignedOut: () => void }
+import { command, errorMessage, keys } from "@/lib/query"
+import { placeSchema } from "@/lib/schemas"
 
 const EMPTY: PlaceInput = {
   name: "",
@@ -43,125 +45,163 @@ type EditorProps = {
   /** The Place being edited, or `null` for a new one. */
   place: Place | null
   restrictions: Restriction[]
-  onSave: (input: PlaceInput) => Promise<string | null>
-  onCancel: () => void
+  onDone: () => void
 }
 
-function PlaceEditor({ place, restrictions, onSave, onCancel }: EditorProps) {
-  const [input, setInput] = useState<PlaceInput>(place ?? EMPTY)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-  const noService = input.services.length === 0
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setPending(true)
-    setError(await onSave(input))
-    setPending(false)
-  }
+function PlaceEditor({ place, restrictions, onDone }: EditorProps) {
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: (input: PlaceInput) =>
+      place === null
+        ? command<Place>("add_place", { input })
+        : command<Place>("edit_place", { placeId: place.id, input }),
+    onSuccess: (saved) => {
+      client.setQueryData<Place[]>(keys.places, (current) =>
+        [
+          ...(current ?? []).filter((other) => other.id !== saved.id),
+          saved,
+        ].sort(byName)
+      )
+      onDone()
+    },
+  })
+  const form = useForm({
+    defaultValues: place
+      ? {
+          name: place.name,
+          walk_minutes: place.walk_minutes,
+          services: place.services,
+          served_restriction_ids: place.served_restriction_ids,
+        }
+      : EMPTY,
+    validators: { onSubmit: placeSchema },
+    onSubmit: async ({ value }) => {
+      await save.mutateAsync(value)
+    },
+  })
 
   return (
     <Card className="w-full">
-      <form onSubmit={submit} className="flex flex-col gap-4">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          form.handleSubmit().catch(() => {})
+        }}
+        className="flex flex-col gap-4"
+      >
         <CardHeader>
           <CardTitle>{place ? `Edit ${place.name}` : "Add a Place"}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="place-name">Name</Label>
-            <Input
-              id="place-name"
-              required
-              autoFocus
-              value={input.name}
-              onChange={(event) =>
-                setInput({ ...input, name: event.target.value })
-              }
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="place-walk">Walk time (minutes, one way)</Label>
-            <Input
-              id="place-walk"
-              type="number"
-              min={0}
-              max={MAX_WALK_MINUTES}
-              required
-              value={input.walk_minutes}
-              onChange={(event) =>
-                setInput({ ...input, walk_minutes: Number(event.target.value) })
-              }
-            />
-          </div>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">Services</legend>
-            {SERVICES.map(({ value, label }) => (
-              <div key={value} className="flex items-center gap-2">
-                <Checkbox
-                  id={`service-${value}`}
-                  checked={input.services.includes(value)}
-                  onCheckedChange={(checked) =>
-                    setInput({
-                      ...input,
-                      services: toggled<Service>(
-                        input.services,
-                        value,
-                        checked
-                      ),
-                    })
+          <form.Field name="name">
+            {(field) => (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="place-name">Name</Label>
+                <Input
+                  id="place-name"
+                  required
+                  autoFocus
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+                <FieldError errors={field.state.meta.errors} />
+              </div>
+            )}
+          </form.Field>
+          <form.Field name="walk_minutes">
+            {(field) => (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="place-walk">Walk time (minutes, one way)</Label>
+                <Input
+                  id="place-walk"
+                  type="number"
+                  min={0}
+                  max={MAX_WALK_MINUTES}
+                  required
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) =>
+                    field.handleChange(Number(event.target.value))
                   }
                 />
-                <Label htmlFor={`service-${value}`}>{label}</Label>
+                <FieldError errors={field.state.meta.errors} />
               </div>
-            ))}
-            {noService && (
-              <p className="text-sm text-muted-foreground">
-                Choose at least one Service.
-              </p>
             )}
-          </fieldset>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">Serves</legend>
-            {restrictions.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                No Restrictions on the shared list yet.
-              </p>
+          </form.Field>
+          <form.Field name="services">
+            {(field) => (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm font-medium">Services</legend>
+                {SERVICES.map(({ value, label }) => (
+                  <div key={value} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`service-${value}`}
+                      checked={field.state.value.includes(value)}
+                      onCheckedChange={(checked) =>
+                        field.handleChange(
+                          toggled<Service>(field.state.value, value, checked)
+                        )
+                      }
+                    />
+                    <Label htmlFor={`service-${value}`}>{label}</Label>
+                  </div>
+                ))}
+                {field.state.value.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    Choose at least one Service.
+                  </p>
+                )}
+              </fieldset>
             )}
-            {restrictions.map((restriction) => (
-              <div key={restriction.id} className="flex items-center gap-2">
-                <Checkbox
-                  id={`serves-${restriction.id}`}
-                  checked={input.served_restriction_ids.includes(
-                    restriction.id
-                  )}
-                  onCheckedChange={(checked) =>
-                    setInput({
-                      ...input,
-                      served_restriction_ids: toggled(
-                        input.served_restriction_ids,
-                        restriction.id,
-                        checked
-                      ),
-                    })
-                  }
-                />
-                <Label htmlFor={`serves-${restriction.id}`}>
-                  {restriction.name}
-                </Label>
-              </div>
-            ))}
-          </fieldset>
-          {error && (
+          </form.Field>
+          <form.Field name="served_restriction_ids">
+            {(field) => (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm font-medium">Serves</legend>
+                {restrictions.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No Restrictions on the shared list yet.
+                  </p>
+                )}
+                {restrictions.map((restriction) => (
+                  <div key={restriction.id} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`serves-${restriction.id}`}
+                      checked={field.state.value.includes(restriction.id)}
+                      onCheckedChange={(checked) =>
+                        field.handleChange(
+                          toggled(field.state.value, restriction.id, checked)
+                        )
+                      }
+                    />
+                    <Label htmlFor={`serves-${restriction.id}`}>
+                      {restriction.name}
+                    </Label>
+                  </div>
+                ))}
+              </fieldset>
+            )}
+          </form.Field>
+          {save.error && (
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {errorMessage(save.error)}
             </p>
           )}
         </CardContent>
         <CardFooter className="gap-2">
-          <Button type="submit" disabled={pending || noService}>
-            {place ? "Save" : "Add Place"}
-          </Button>
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <form.Subscribe
+            selector={(state) =>
+              state.isSubmitting || state.values.services.length === 0
+            }
+          >
+            {(blocked) => (
+              <Button type="submit" disabled={blocked}>
+                {place ? "Save" : "Add Place"}
+              </Button>
+            )}
+          </form.Subscribe>
+          <Button type="button" variant="outline" onClick={onDone}>
             Cancel
           </Button>
         </CardFooter>
@@ -170,66 +210,33 @@ function PlaceEditor({ place, restrictions, onSave, onCancel }: EditorProps) {
   )
 }
 
+/** The first validation message of a field, under it. */
 function serviceLabel(service: Service): string {
   return SERVICES.find(({ value }) => value === service)?.label ?? service
 }
 
+/** Every Place, in name order. */
+export function usePlaces() {
+  return useQuery({
+    queryKey: keys.places,
+    queryFn: () => command<Place[]>("list_places"),
+  })
+}
+
 /** The team's Places, with a form to add or edit one. */
-export function PlacesScreen({ onSignedOut }: Props) {
-  const [places, setPlaces] = useState<Place[] | null>(null)
-  const [restrictions, setRestrictions] = useState<Restriction[]>([])
+export function PlacesScreen() {
+  const places = usePlaces()
+  const restrictionList = useRestrictions()
+  const restrictions = restrictionList.data ?? []
   const [editing, setEditing] = useState<Place | "new" | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    Promise.all([
-      command<Place[]>("list_places", {}, onSignedOut),
-      command<Restriction[]>("list_restrictions", {}, onSignedOut),
-    ])
-      .then(([listed, shared]) => {
-        if (!active) return
-        setPlaces(listed)
-        setRestrictions(shared)
-      })
-      .catch((failure) => {
-        if (active) setError(errorMessage(failure))
-      })
-    return () => {
-      active = false
-    }
-  }, [onSignedOut])
-
-  async function save(input: PlaceInput): Promise<string | null> {
-    try {
-      const saved =
-        editing === "new" || editing === null
-          ? await command<Place>("add_place", { input }, onSignedOut)
-          : await command<Place>(
-              "edit_place",
-              { placeId: editing.id, input },
-              onSignedOut
-            )
-      setPlaces((current) =>
-        [
-          ...(current ?? []).filter((place) => place.id !== saved.id),
-          saved,
-        ].sort(byName)
-      )
-      setEditing(null)
-      return null
-    } catch (failure) {
-      return errorMessage(failure)
-    }
-  }
+  const failure = places.error ?? restrictionList.error
 
   if (editing !== null) {
     return (
       <PlaceEditor
         place={editing === "new" ? null : editing}
         restrictions={restrictions}
-        onSave={save}
-        onCancel={() => setEditing(null)}
+        onDone={() => setEditing(null)}
       />
     )
   }
@@ -249,14 +256,14 @@ export function PlacesScreen({ onSignedOut }: Props) {
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {places === null && !error && (
+        {places.isPending && !failure && (
           <p className="text-sm text-muted-foreground">Loading…</p>
         )}
-        {places?.length === 0 && (
+        {places.data?.length === 0 && (
           <p className="text-sm text-muted-foreground">No Places yet.</p>
         )}
         <ul className="flex flex-col divide-y">
-          {places?.map((place) => (
+          {places.data?.map((place) => (
             <li
               key={place.id}
               className="flex items-start justify-between gap-2 py-2"
@@ -287,9 +294,9 @@ export function PlacesScreen({ onSignedOut }: Props) {
             </li>
           ))}
         </ul>
-        {error && (
+        {failure && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {errorMessage(failure)}
           </p>
         )}
       </CardContent>

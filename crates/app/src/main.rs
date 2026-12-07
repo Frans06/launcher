@@ -1,5 +1,5 @@
-//! Luncher tray app. Starts at login, lives in the tray, and opens its window from the
-//! tray icon. The window shows the sign-in screen until the member signs in, then the
+//! Luncher tray app. Starts at login hidden in the tray, and opens its window from the
+//! tray icon, when launched by hand, or when macOS reopens it. The window shows the sign-in screen until the member signs in, then the
 //! today's Lunch, Places, Nominations and My Restrictions screens and whether the server is reachable. The session is
 //! kept in the OS keychain.
 //!
@@ -38,6 +38,8 @@ const DEFAULT_SERVER_URL: &str = match option_env!("LUNCHER_SERVER_URL") {
     None => "http://127.0.0.1:8787",
 };
 const MAIN_WINDOW: &str = "main";
+/// The login item passes this argument; the app then starts hidden in the tray.
+const HIDDEN_ARG: &str = "--hidden";
 
 /// What the window shows about the server.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -267,6 +269,11 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// True when the process arguments `args` include [`HIDDEN_ARG`].
+fn starts_hidden(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg == HIDDEN_ARG)
+}
+
 fn main() {
     let server_url =
         std::env::var("LUNCHER_SERVER_URL").unwrap_or_else(|_| DEFAULT_SERVER_URL.to_owned());
@@ -275,7 +282,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![HIDDEN_ARG]),
         ))
         .manage::<SharedApiClient>(Box::new(HttpApiClient::new(server_url)))
         .manage::<SharedSessionStore>(Box::new(KeychainSessionStore))
@@ -341,6 +348,9 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            if !starts_hidden(std::env::args()) {
+                show_main_window(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -349,8 +359,16 @@ fn main() {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Luncher failed to start");
+        .build(tauri::generate_context!())
+        .expect("Luncher failed to start")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]
@@ -359,6 +377,15 @@ mod tests {
 
     use super::*;
     use crate::fakes::FakeApiClient;
+
+    #[test]
+    fn a_launch_by_hand_shows_the_window_and_a_login_launch_does_not() {
+        let by_hand = ["/Applications/Luncher.app/Contents/MacOS/luncher"];
+        let at_login = [by_hand[0], HIDDEN_ARG];
+
+        assert!(!starts_hidden(by_hand.iter().map(|arg| arg.to_string())));
+        assert!(starts_hidden(at_login.iter().map(|arg| arg.to_string())));
+    }
 
     #[test]
     fn a_healthy_server_is_reachable_with_its_clock() {

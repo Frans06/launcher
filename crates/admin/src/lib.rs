@@ -1,7 +1,9 @@
-//! The admin CLI's commands. `main` parses arguments with [`parse`] and runs the command
-//! with [`execute`] against D1 through `wrangler d1 execute`.
+//! The admin CLI's commands: accounts and the office location. `main` parses arguments with
+//! [`parse`] and runs the command with [`execute`] against D1 through `wrangler d1 execute`.
 
 use std::path::PathBuf;
+
+use luncher_core::places::Location;
 
 /// A result row: column name to JSON value.
 pub type Row = serde_json::Map<String, serde_json::Value>;
@@ -17,11 +19,13 @@ pub trait Entropy {
     fn fill(&self, bytes: &mut [u8]);
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Create { name: String, email: String },
     Remove { email: String },
     ResetPassword { email: String },
+    SetOffice { lat: f64, lng: f64 },
+    ClearOffice,
 }
 
 /// Which D1 database a command changes.
@@ -33,7 +37,7 @@ pub enum Target {
     Remote,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Invocation {
     pub command: Command,
     pub target: Target,
@@ -46,6 +50,8 @@ commands:
   create --name <name> --email <email>   create an account and print its password
   remove --email <email>                 remove an account
   reset-password --email <email>         set and print a new password
+  set-office --lat <lat> --lng <lng>     set the office pin on the map (degrees)
+  clear-office                           remove the office pin
 
 --local changes the database `wrangler dev` uses; --remote changes the deployed one.";
 
@@ -59,6 +65,8 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
     let (command, mut rest) = args.split_first().ok_or("missing command")?;
     let mut name = None;
     let mut email = None;
+    let mut lat = None;
+    let mut lng = None;
     let mut persist_to = None;
     let mut local = false;
     let mut remote = false;
@@ -75,6 +83,8 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
             }
             "--name" => &mut name,
             "--email" => &mut email,
+            "--lat" => &mut lat,
+            "--lng" => &mut lng,
             "--persist-to" => &mut persist_to,
             _ => return Err(format!("unknown option {flag}")),
         };
@@ -95,18 +105,60 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
         (false, true) => return Err("--persist-to works only with --local".to_owned()),
         _ => return Err("give exactly one of --local and --remote".to_owned()),
     };
+    let given = [
+        ("--name", name.is_some()),
+        ("--email", email.is_some()),
+        ("--lat", lat.is_some()),
+        ("--lng", lng.is_some()),
+    ];
+    let takes = |options: &[&str]| match given
+        .iter()
+        .find(|(option, set)| *set && !options.contains(option))
+    {
+        Some((option, _)) => Err(format!("{command} takes no {option}")),
+        None => Ok(()),
+    };
     let email = email.ok_or("--email is required");
     let command = match command.as_str() {
-        "create" => Command::Create {
-            name: name.ok_or("--name is required")?,
-            email: email?,
-        },
-        "remove" if name.is_none() => Command::Remove { email: email? },
-        "reset-password" if name.is_none() => Command::ResetPassword { email: email? },
-        "remove" | "reset-password" => return Err(format!("{command} takes no --name")),
+        "create" => {
+            takes(&["--name", "--email"])?;
+            Command::Create {
+                name: name.ok_or("--name is required")?,
+                email: email?,
+            }
+        }
+        "remove" => {
+            takes(&["--email"])?;
+            Command::Remove { email: email? }
+        }
+        "reset-password" => {
+            takes(&["--email"])?;
+            Command::ResetPassword { email: email? }
+        }
+        "set-office" => {
+            takes(&["--lat", "--lng"])?;
+            Command::SetOffice {
+                lat: degrees("--lat", lat)?,
+                lng: degrees("--lng", lng)?,
+            }
+        }
+        "clear-office" => {
+            takes(&[])?;
+            Command::ClearOffice
+        }
         _ => return Err(format!("unknown command {command}")),
     };
     Ok(Invocation { command, target })
+}
+
+/// The finite number of degrees `value` of `option` holds.
+fn degrees(option: &str, value: Option<String>) -> Result<f64, String> {
+    let value = value.ok_or_else(|| format!("{option} is required"))?;
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|degrees| degrees.is_finite())
+        .ok_or_else(|| format!("{option} needs a number of degrees, not {value:?}"))
 }
 
 /// The database's current time in Unix milliseconds. The Worker compares it with session
@@ -174,6 +226,30 @@ pub fn execute(
                 "Reset the password of {email}. Their sessions have ended.\n{}",
                 password_notice(&password)
             ))
+        }
+        Command::SetOffice { lat, lng } => {
+            let office = Location::new(*lat, *lng).map_err(|_| {
+                format!(
+                    "the office location {lat}, {lng} is out of range: the latitude must be \
+                     from -90 to 90 and the longitude from -180 to 180"
+                )
+            })?;
+            db.query(&format!(
+                "UPDATE settings SET office_latitude = {:?}, office_longitude = {:?} WHERE id = 1",
+                office.lat(),
+                office.lng()
+            ))?;
+            Ok(format!(
+                "Set the office location to {}, {}.\n",
+                office.lat(),
+                office.lng()
+            ))
+        }
+        Command::ClearOffice => {
+            db.query(
+                "UPDATE settings SET office_latitude = NULL, office_longitude = NULL WHERE id = 1",
+            )?;
+            Ok("Removed the office location.\n".to_owned())
         }
     }
 }

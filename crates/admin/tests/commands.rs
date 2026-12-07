@@ -341,3 +341,125 @@ fn parse_refuses_unknown_or_incomplete_input() {
         assert!(parse(&args(line)).is_err(), "{line:?}");
     }
 }
+
+fn office(db: &Sqlite) -> (Value, Value) {
+    let rows = db
+        .query("SELECT office_latitude, office_longitude FROM settings WHERE id = 1")
+        .unwrap();
+    (
+        rows[0]["office_latitude"].clone(),
+        rows[0]["office_longitude"].clone(),
+    )
+}
+
+#[test]
+fn set_office_writes_the_office_location() {
+    let db = Sqlite::migrated();
+    let set = Command::SetOffice {
+        lat: 43.6448,
+        lng: -79.3965,
+    };
+
+    let output = run(&db, &CountingEntropy::default(), set).unwrap();
+
+    assert_eq!(office(&db), (json!(43.6448), json!(-79.3965)));
+    assert!(output.contains("43.6448"), "{output}");
+}
+
+#[test]
+fn set_office_accepts_the_range_edges() {
+    let db = Sqlite::migrated();
+    for (lat, lng) in [(90.0, 180.0), (-90.0, -180.0)] {
+        run(
+            &db,
+            &CountingEntropy::default(),
+            Command::SetOffice { lat, lng },
+        )
+        .unwrap();
+
+        assert_eq!(office(&db), (json!(lat), json!(lng)));
+    }
+}
+
+#[test]
+fn set_office_refuses_a_location_out_of_range() {
+    let db = Sqlite::migrated();
+    let entropy = CountingEntropy::default();
+    run(
+        &db,
+        &entropy,
+        Command::SetOffice {
+            lat: 43.6448,
+            lng: -79.3965,
+        },
+    )
+    .unwrap();
+    for (lat, lng) in [
+        (90.0001, 0.0),
+        (-90.0001, 0.0),
+        (0.0, 180.0001),
+        (0.0, -180.0001),
+    ] {
+        let error = run(&db, &entropy, Command::SetOffice { lat, lng }).unwrap_err();
+
+        assert!(error.contains("out of range"), "{lat} {lng}: {error}");
+        assert_eq!(office(&db), (json!(43.6448), json!(-79.3965)));
+    }
+}
+
+#[test]
+fn clear_office_removes_the_office_location() {
+    let db = Sqlite::migrated();
+    let entropy = CountingEntropy::default();
+    run(
+        &db,
+        &entropy,
+        Command::SetOffice {
+            lat: 43.6448,
+            lng: -79.3965,
+        },
+    )
+    .unwrap();
+
+    run(&db, &entropy, Command::ClearOffice).unwrap();
+
+    assert_eq!(office(&db), (Value::Null, Value::Null));
+}
+
+#[test]
+fn parse_reads_the_office_commands() {
+    assert_eq!(
+        parse(&args("set-office --lat 43.6448 --lng -79.3965 --local")),
+        Ok(Invocation {
+            command: Command::SetOffice {
+                lat: 43.6448,
+                lng: -79.3965
+            },
+            target: Target::Local { persist_to: None },
+        })
+    );
+    assert_eq!(
+        parse(&args("clear-office --remote")),
+        Ok(Invocation {
+            command: Command::ClearOffice,
+            target: Target::Remote,
+        })
+    );
+}
+
+#[test]
+fn parse_refuses_incomplete_or_foreign_office_options() {
+    for line in [
+        "set-office --lat 43.6 --local",
+        "set-office --lng -79.3 --local",
+        "set-office --lat north --lng -79.3 --local",
+        "set-office --lat 43.6 --lng NaN --local",
+        "set-office --lat 43.6 --lng -79.3 --email a@b --local",
+        "clear-office --lat 43.6 --local",
+        "clear-office --email a@b --local",
+        "remove --email a@b --lat 43.6 --local",
+        "create --name Ada --email a@b --lng 1 --local",
+    ] {
+        assert!(parse(&args(line)).is_err(), "{line:?}");
+    }
+}

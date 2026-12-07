@@ -1,6 +1,6 @@
 [package]
 name = "luncher-admin"
-description = "Admin CLI: create account, remove account, reset password."
+description = "Admin CLI: create account, remove account, reset password, set the office location."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ name = "luncher-admin"
 path = "src/main.rs"
 
 [dependencies]
+luncher-core.workspace = true
 luncher-server = { path = "../server" }
 serde.workspace = true
 serde_json.workspace = true

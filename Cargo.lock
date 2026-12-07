@@ -2369,6 +2369,7 @@ name = "luncher-admin"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
+ "luncher-core",
  "luncher-server",
  "rusqlite",
  "serde",

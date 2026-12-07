@@ -217,7 +217,7 @@ test("Restrictions and Places, with their locations, persist in D1", { timeout: 
   assert.deepEqual(await (await call("GET", "/v1/places")).json(), [{ id: place.id, ...edit }]);
 });
 
-test("map-config gives a member the Worker's Google Maps key and map ID", { timeout: 600_000 }, async () => {
+test("map-config gives a member the Worker's Google Maps settings and the admin's office location", { timeout: 600_000 }, async () => {
   const session = await adaSession();
 
   const refused = await fetch(`${baseUrl}/v1/map-config`);
@@ -228,6 +228,13 @@ test("map-config gives a member the Worker's Google Maps key and map ID", { time
     google: { api_key: "smoke-maps-key", map_id: "smoke-map-id" },
     office: null,
   });
+
+  const office = async () =>
+    (await (await fetch(`${baseUrl}/v1/map-config`, { headers: { authorization: `Bearer ${session.token}` } })).json()).office;
+  runAdmin(["set-office", "--lat", "43.6448", "--lng", "-79.3965"]);
+  assert.deepEqual(await office(), { lat: 43.6448, lng: -79.3965 });
+  runAdmin(["clear-office"]);
+  assert.equal(await office(), null);
 });
 
 test("Nominations persist in D1 and only open ones are listed", { timeout: 600_000 }, async () => {

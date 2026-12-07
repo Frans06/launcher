@@ -26,6 +26,7 @@ export const keys = {
   myRestrictions: ["data", "my-restrictions"] as QueryKey,
   nominations: ["data", "nominations"] as QueryKey,
   mapConfig: ["data", "map-config"] as QueryKey,
+  mapFailed: ["data", "map-failed"] as QueryKey,
 }
 
 function asCommandError(error: unknown): CommandError {

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react"
+import { act, screen, within } from "@testing-library/react"
 import { expect, test } from "vitest"
 
 import { CONFIGURED_MAP, fake, placeOf } from "@/test/fake-tauri"
@@ -271,4 +271,47 @@ test("while the map config loads the map says so, not that it is unavailable", a
   expect(screen.queryByText("Map not available.")).not.toBeInTheDocument()
   release()
   expect(await screen.findByLabelText("Map stand-in")).toBeInTheDocument()
+})
+
+test("a map that throws says the map is not available and the screen keeps working", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  const user = await openTab("Places")
+
+  await user.click(await screen.findByRole("button", { name: "Break the map" }))
+
+  expect(screen.getByText("Map not available.")).toBeInTheDocument()
+  await user.click(screen.getByRole("button", { name: "Edit" }))
+  expect(screen.getByText("Edit Green Bowl")).toBeInTheDocument()
+})
+
+test("once the map failed it stays unavailable on every later screen", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  const user = await openTab("Places")
+
+  await user.click(
+    await screen.findByRole("button", { name: "Fail the map load" })
+  )
+  await user.click(screen.getByRole("button", { name: "Edit" }))
+
+  expect(screen.getByText("Map not available.")).toBeInTheDocument()
+  expect(screen.queryByLabelText("Map stand-in")).not.toBeInTheDocument()
+  await user.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(await screen.findByText("Map not available.")).toBeInTheDocument()
+  expect(screen.queryByLabelText("Map stand-in")).not.toBeInTheDocument()
+})
+
+test("a key Google refuses makes the map unavailable", async () => {
+  withPlaces()
+  fake.backend.mapConfig = CONFIGURED_MAP
+  await openTab("Places")
+  await screen.findByLabelText("Map stand-in")
+
+  act(() => {
+    ;(window as { gm_authFailure?: () => void }).gm_authFailure?.()
+  })
+
+  expect(await screen.findByText("Map not available.")).toBeInTheDocument()
+  expect(screen.queryByLabelText("Map stand-in")).not.toBeInTheDocument()
 })

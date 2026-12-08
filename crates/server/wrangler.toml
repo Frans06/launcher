@@ -11,7 +11,7 @@ command = "cargo install -q --locked \"worker-build@^0.9\" && worker-build --rel
 [[d1_databases]]
 binding = "DB"
 database_name = "luncher"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "bf14fa44-effd-45e7-96aa-cbf479496bce"
 preview_database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 

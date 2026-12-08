@@ -15,7 +15,7 @@ Run this on each OS (macOS, Windows, Linux) with the installers from a `Release`
 
 ## Before you start
 
-- A test server is running, and the installers were built with the repository variable `LUNCHER_SERVER_URL` set to it. Otherwise start the app with `LUNCHER_SERVER_URL=<server>` in its environment.
+- A test server is running, and the installers were built with the repository variable `LUNCHER_SERVER_URL` set to it (with no variable, GitHub builds use the deployed Worker). Otherwise start the app with `LUNCHER_SERVER_URL=<server>` in its environment.
 - Two test accounts exist (`luncher-admin create`). Use one on the machine under test and the other from a second machine or `curl` to cause events.
 - Check the release notes: they say which builds are signed.
 

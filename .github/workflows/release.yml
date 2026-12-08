@@ -110,13 +110,11 @@ jobs:
       - name: Build the installers
         working-directory: crates/app
         env:
-          # The server the installed app talks to; set the repository variable before a release.
-          LUNCHER_SERVER_URL: ${{ vars.LUNCHER_SERVER_URL }}
+          # The server the installed app talks to: the repository variable LUNCHER_SERVER_URL,
+          # else the deployed Worker.
+          LUNCHER_SERVER_URL: ${{ vars.LUNCHER_SERVER_URL || 'https://luncher-server.franscaraveli.workers.dev' }}
         run: |
-          if [ -z "$LUNCHER_SERVER_URL" ]; then
-            echo "::warning::LUNCHER_SERVER_URL is not set; the app defaults to http://127.0.0.1:8787"
-            unset LUNCHER_SERVER_URL
-          fi
+          echo "Server URL: $LUNCHER_SERVER_URL"
           npx tauri build --features custom-protocol --bundles ${{ matrix.bundles }} \
             --target ${{ matrix.target }} ${TAURI_SIGNING_CONFIG:-}
 

@@ -121,14 +121,14 @@ Setup, once per Cloudflare account:
 3. In GitHub (Settings > Secrets and variables > Actions), add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the variable `GOOGLE_MAPS_MAP_ID` (see Map).
 4. Run the workflow once from the Actions tab. The first deploy prints the Worker URL, `https://luncher-server.<subdomain>.workers.dev`.
 5. In `crates/server`, set the Worker secrets once: `npx wrangler secret put SESSION_SECRET` (the output of `openssl rand -hex 32`) and `npx wrangler secret put GOOGLE_MAPS_API_KEY`. A deploy keeps them.
-6. Set the repository variable `LUNCHER_SERVER_URL` to the Worker URL. Each deploy then checks its `/health`, and the installers talk to it.
+6. Set the repository variable `LUNCHER_SERVER_URL` to the Worker URL. Each deploy then checks its `/health`, and the installers talk to it; with no variable, they talk to `https://luncher-server.franscaraveli.workers.dev`.
 7. Create the first member: `cargo run -p luncher-admin -- create ... --remote` (see Accounts).
 
 ## Installers and releases
 
 The `Release` workflow (`.github/workflows/release.yml`) builds the installers: a universal `.dmg` for macOS, an `.exe` and `.msi` for Windows, and a `.deb` and `.AppImage` for Linux. Run it from the Actions tab to get the installers as workflow artifacts, or push a `v*` tag to also create a draft GitHub release.
 
-- Set the repository variable `LUNCHER_SERVER_URL` to the deployed server first; without it the installed app talks to `http://127.0.0.1:8787` and the build warns.
+- The installed app talks to the repository variable `LUNCHER_SERVER_URL`, else the deployed Worker `https://luncher-server.franscaraveli.workers.dev`. The build log prints the URL.
 - macOS builds are signed and notarized when the secrets `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` (app-specific) and `APPLE_TEAM_ID` exist.
 - Local macOS builds: an ad-hoc signed app gets a new code signature on each build, so the keychain asks again for the saved session ("Always Allow" keeps only for that build). Run `just signing-identity` once; it adds a self-signed "Luncher Local" code-signing identity to the login keychain. Then `just bundle <url> "Luncher Local"` (or `APPLE_SIGNING_IDENTITY="Luncher Local" just bundle`) signs every build the same way, and one "Always Allow" lasts. The first signing can ask to let `codesign` use the key. The identity is for this Mac only: other Macs still see an unsigned app.
 - Windows builds are signed when `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` exist.

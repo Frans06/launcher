@@ -101,7 +101,7 @@ The Worker keeps the Google Maps settings and gives them only to signed-in membe
 Google Cloud setup, once per Cloudflare deployment:
 
 1. In a Google Cloud project with a billing account, enable the **Maps JavaScript API** and **Places API (New)**.
-2. Create a map ID (Google Maps Platform > Map management, type JavaScript). Advanced Markers need it. Put it in `GOOGLE_MAPS_MAP_ID` under `[vars]` in `crates/server/wrangler.toml`.
+2. Create a map ID (Google Maps Platform > Map management, type JavaScript). Advanced Markers need it. Put it in the repository variable `GOOGLE_MAPS_MAP_ID`; the `Deploy` workflow passes it to the Worker.
 3. Create an API key and restrict it to the Maps JavaScript API and Places API (New) (API restrictions).
 4. Set a daily quota cap on the Maps JavaScript API and on Places API (New) (Quotas), so a leaked key cannot cost money. The key is visible to the app by design; the restriction and the cap limit misuse.
 5. Store the key with `npx wrangler secret put GOOGLE_MAPS_API_KEY` in `crates/server`. Rotate it the same way; the app needs no new build.
@@ -109,6 +109,20 @@ Google Cloud setup, once per Cloudflare deployment:
 HTTP referrer (website) restriction: Google documents only `http` and `https` referrers and says other schemes are partly supported. The Tauri webview loads the app from `tauri://localhost` (macOS, Linux) or `http://tauri.localhost` (Windows). This was not checked with a real key yet, so leave the key without a referrer restriction until step 7 of `docs/qa/manual-checklist.md` shows the map loads with one on every OS.
 
 For local development, add `GOOGLE_MAPS_API_KEY=` and `GOOGLE_MAPS_MAP_ID=` lines to `crates/server/.dev.vars`.
+
+## Deploy
+
+The `Deploy` workflow (`.github/workflows/deploy.yml`) deploys the Worker after CI passes on a push to main, and when run from the Actions tab. It applies the D1 migrations to the remote database, then deploys. A migration therefore reaches production with no review step after CI.
+
+Setup, once per Cloudflare account:
+
+1. `npx wrangler login`, then in `crates/server` run `npx wrangler d1 create luncher`. Put the printed id in `database_id` in `crates/server/wrangler.toml` and commit it; the id is not secret. Leave `preview_database_id` as it is: local development and `--local` use that database.
+2. Create a Cloudflare API token (My Profile > API Tokens) from the **Edit Cloudflare Workers** template, and add the permission **Account > D1 > Edit**.
+3. In GitHub (Settings > Secrets and variables > Actions), add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, and the variable `GOOGLE_MAPS_MAP_ID` (see Map).
+4. Run the workflow once from the Actions tab. The first deploy prints the Worker URL, `https://luncher-server.<subdomain>.workers.dev`.
+5. In `crates/server`, set the Worker secrets once: `npx wrangler secret put SESSION_SECRET` (the output of `openssl rand -hex 32`) and `npx wrangler secret put GOOGLE_MAPS_API_KEY`. A deploy keeps them.
+6. Set the repository variable `LUNCHER_SERVER_URL` to the Worker URL. Each deploy then checks its `/health`, and the installers talk to it.
+7. Create the first member: `cargo run -p luncher-admin -- create ... --remote` (see Accounts).
 
 ## Installers and releases
 

@@ -5,12 +5,14 @@ compatibility_date = "2026-11-01"
 [build]
 command = "cargo install -q --locked \"worker-build@^0.9\" && worker-build --release"
 
-# Local development uses this binding with a local D1. Deploying needs the id of a
-# real D1 database (`wrangler d1 create luncher`).
+# `database_id` is the deployed database (`wrangler d1 create luncher`); `--remote` and
+# deploys use it. Local development and `--local` use the database named by
+# `preview_database_id`.
 [[d1_databases]]
 binding = "DB"
 database_name = "luncher"
 database_id = "00000000-0000-0000-0000-000000000000"
+preview_database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
 # One Lunch Durable Object per day, named by the date. It runs that day's commands one at
@@ -34,8 +36,9 @@ name = "SIGN_IN_IP_LIMIT"
 namespace_id = "1002"
 simple = { limit = 20, period = 60 }
 
-# Google Maps for the app's map. Set the map ID (Google Cloud > Map Management) here, and the
-# key with `npx wrangler secret put GOOGLE_MAPS_API_KEY`. Without both, `GET /v1/map-config`
+# Google Maps for the app's map. The Deploy workflow sets the map ID (Google Cloud > Map
+# Management) from the repository variable GOOGLE_MAPS_MAP_ID; set the key with
+# `npx wrangler secret put GOOGLE_MAPS_API_KEY`. Without both, `GET /v1/map-config`
 # answers "not configured" and the app shows "map not available".
 [vars]
 GOOGLE_MAPS_MAP_ID = ""

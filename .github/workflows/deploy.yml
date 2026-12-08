@@ -1,0 +1,77 @@
+name: Deploy
+
+# Deploys the Worker to Cloudflare after CI passes on main, or when run from the Actions tab.
+# It applies the D1 migrations to the remote database, then deploys the Worker.
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
+# `database_id` in crates/server/wrangler.toml names the D1 database it migrates.
+# Repository variables: GOOGLE_MAPS_MAP_ID, and LUNCHER_SERVER_URL (the deployed URL; when
+# set, the job checks its /health).
+# SESSION_SECRET and GOOGLE_MAPS_API_KEY are Worker secrets set with `wrangler secret put`;
+# a deploy keeps them.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy the Worker
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check the deploy settings
+        working-directory: crates/server
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID"
+            exit 1
+          fi
+          if grep -q '^database_id = "00000000-0000-0000-0000-000000000000"' wrangler.toml; then
+            echo "::error::Set database_id in crates/server/wrangler.toml to the D1 database id"
+            exit 1
+          fi
+
+      - name: Apply the D1 migrations
+        working-directory: crates/server
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - name: Deploy the Worker
+        working-directory: crates/server
+        env:
+          GOOGLE_MAPS_MAP_ID: ${{ vars.GOOGLE_MAPS_MAP_ID }}
+        run: npx wrangler deploy --var "GOOGLE_MAPS_MAP_ID:$GOOGLE_MAPS_MAP_ID"
+
+      - name: Check the deployed server
+        if: vars.LUNCHER_SERVER_URL != ''
+        env:
+          LUNCHER_SERVER_URL: ${{ vars.LUNCHER_SERVER_URL }}
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors "$LUNCHER_SERVER_URL/health"
